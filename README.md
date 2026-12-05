@@ -38,7 +38,8 @@ Several of the above depend on undocumented sources rather than a public API: ca
 
 **Planned, not yet built:**
 * AirPods battery (needs their undocumented Bluetooth protocol, not the standard GATT service above — deferred until there's real AirPods hardware on hand to verify a decoder against)
-* Weather, the Clipboard/File Shelf, calendar, system monitor, and everything that depends on a third-party account (dev/cloud integrations, calls & meetings)
+* Calendar, screenshot drag-out, and a lock-screen pill (currently playing media only)
+* Downloads/file-transfer progress, and calls & meetings (the part that depends on third-party apps)
 
 ---
 
@@ -151,11 +152,11 @@ Tracked in detail against the full build blueprint in `temp/ROADMAP_PROGRESS.md`
 
 1. **Core Shell & Activity Engine** *(done)* — the borderless pill, live notch detection, the priority stack, shared animation.
 2. **Core System Activities** *(mostly done)* — Now Playing, Battery, Audio Route, Bluetooth (BLE + Classic accessory battery/connectivity), Wi-Fi connect/disconnect, microphone/camera/screen-capture-in-use, and macOS Clock mirroring (timers, stopwatch, alarms — read *and* controlled) are all real. AirPods battery remains blocked (v1 tier) on their undocumented protocol — deferred until real hardware is on hand to verify a decoder against.
-3. **Weather & the Shelf** *(not started)* — Open-Meteo weather, Clipboard History, the Shelf as a first-class drag-in/drag-out surface.
-4. **Developer & Power-User Activities** *(not started)* — downloads/file-transfer, system monitor, then (later) dev-tool and cloud-deploy integrations.
+3. **Weather & the Shelf** *(mostly done)* — Open-Meteo weather and the Shelf (drag in, drag out) are built; screenshot drag-out, calendar, and a lock-screen pill (currently playing media only) remain.
+4. **Power-User Activities** *(not started)* — downloads/file-transfer progress.
 5. **Website** *(shipped)*.
-6. **Communications & Live Activities** *(later)* — calls/meetings, sports/travel — deliberately last, since these depend on the least stable APIs.
-7. **Ship** — Apple Developer Program enrollment, notarization, one-time-purchase licensing, direct download from our own website (no App Store).
+6. **Communications & Live Activities** *(later)* — calls/meetings — deliberately last, since these depend on the least stable APIs.
+7. **Ship** — direct download from our own website only (no App Store), with a time-limited trial that then requires a paid license. The first release ships unsigned, with a "how to open Islandia" guide on the download page (macOS's Open Anyway steps); Apple Developer Program enrollment and notarization come later, once it's being sold, so macOS accepts the download without a warning.
 8. **Intelligence, Windows & Future** *(later)* — an AI command layer, an all-displays mode, a Windows port.
 
 ---
