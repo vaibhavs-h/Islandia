@@ -13,12 +13,17 @@ import '../engine/activity_stack.dart';
 /// the pill is showing rather than continuing to occupy the whole surface
 /// for as long as it stays active.
 class PrivacyIndicatorController {
+  /// How long the full text banner stays up before receding to the small
+  /// dot — shared by the mic, camera and screen-capture indicators (none of
+  /// them override it).
+  static const Duration defaultProminentDuration = Duration(seconds: 3);
+
   PrivacyIndicatorController({
     required this.activityId,
     required this.buildActivity,
     required this.stack,
     required TickerProvider vsync,
-    this.prominentDuration = const Duration(seconds: 5),
+    this.prominentDuration = defaultProminentDuration,
     this.briefDotDuration = const Duration(seconds: 2),
   }) : dotTransition = AnimationController(
          vsync: vsync,

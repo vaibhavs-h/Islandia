@@ -438,4 +438,8 @@ void main() {
       controller.dispose();
     });
   });
+
+  test('the banner stays up for 3 seconds by default, for mic, camera and screen capture alike', () {
+    expect(PrivacyIndicatorController.defaultProminentDuration, const Duration(seconds: 3));
+  });
 }
