@@ -413,43 +413,53 @@ class _NowPlayingExpandedState extends State<_NowPlayingExpanded> {
                       ),
                     ],
                     SizedBox(height: isDense ? 4 : 6),
-                    Row(
-                      // Centers within *this* Column's width only — the
-                      // Padding above already excludes the artwork's
-                      // column, so this never accounts for it either.
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _ControlButton(
-                          icon: CupertinoIcons.backward_fill,
-                          label: 'Previous track',
-                          compact: isDense,
-                          onTap: () {
-                            NowPlayingProvider.send(NowPlayingProvider.commandPreviousTrack);
-                            widget.onControlPressed();
-                          },
-                        ),
-                        const SizedBox(width: 10),
-                        _ControlButton(
-                          icon: snapshot.isPlaying ? CupertinoIcons.pause_solid : CupertinoIcons.play_arrow_solid,
-                          label: snapshot.isPlaying ? 'Pause' : 'Play',
-                          compact: isDense,
-                          onTap: () {
-                            NowPlayingProvider.send(NowPlayingProvider.commandTogglePlayPause);
-                            widget.onControlPressed();
-                          },
-                          filled: true,
-                        ),
-                        const SizedBox(width: 10),
-                        _ControlButton(
-                          icon: CupertinoIcons.forward_fill,
-                          label: 'Next track',
-                          compact: isDense,
-                          onTap: () {
-                            NowPlayingProvider.send(NowPlayingProvider.commandNextTrack);
-                            widget.onControlPressed();
-                          },
-                        ),
-                      ],
+                    // Centered against the whole *card*, not just this inset
+                    // column — centering within the column alone (what this
+                    // used to do) left the buttons visibly right of the
+                    // card's middle, since the column starts after the
+                    // artwork. The column's center sits exactly half the
+                    // inset (artworkSize + artworkGap) right of the card's
+                    // center (the outer padding is symmetric), so shifting
+                    // the row back by half of it lands it dead center
+                    // without taking the row out of the column's layout
+                    // flow (its height still counts toward the fit).
+                    Transform.translate(
+                      offset: const Offset(-(artworkSize + artworkGap) / 2, 0),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _ControlButton(
+                            icon: CupertinoIcons.backward_fill,
+                            label: 'Previous track',
+                            compact: isDense,
+                            onTap: () {
+                              NowPlayingProvider.send(NowPlayingProvider.commandPreviousTrack);
+                              widget.onControlPressed();
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          _ControlButton(
+                            icon: snapshot.isPlaying ? CupertinoIcons.pause_solid : CupertinoIcons.play_arrow_solid,
+                            label: snapshot.isPlaying ? 'Pause' : 'Play',
+                            compact: isDense,
+                            onTap: () {
+                              NowPlayingProvider.send(NowPlayingProvider.commandTogglePlayPause);
+                              widget.onControlPressed();
+                            },
+                            filled: true,
+                          ),
+                          const SizedBox(width: 10),
+                          _ControlButton(
+                            icon: CupertinoIcons.forward_fill,
+                            label: 'Next track',
+                            compact: isDense,
+                            onTap: () {
+                              NowPlayingProvider.send(NowPlayingProvider.commandNextTrack);
+                              widget.onControlPressed();
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

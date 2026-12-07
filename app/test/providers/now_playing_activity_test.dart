@@ -116,4 +116,41 @@ void main() {
     expect(artworkCenterY, closeTo(boxCenterY, 2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the controls are centered against the whole card, not just the column beside the artwork', (tester) async {
+    final snapshot = NowPlayingSnapshot(
+      bundleIdentifier: 'com.spotify.client',
+      title: 'Baarishein',
+      artist: 'Anuv Jain',
+      isPlaying: true,
+      elapsedSeconds: 22,
+      durationSeconds: 207,
+      timestamp: DateTime.now(),
+    );
+    final activity = buildNowPlayingActivity(snapshot, audioRoute: null, onControlPressed: () {});
+
+    final boxKey = UniqueKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Center(
+            child: SizedBox(
+              key: boxKey,
+              width: 360,
+              height: 136,
+              child: Builder(builder: (context) => activity.expandedBuilder(context, LifecycleState.expanded)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final boxRect = tester.getRect(find.byKey(boxKey));
+    final previous = tester.getRect(find.bySemanticsLabel('Previous track'));
+    final next = tester.getRect(find.bySemanticsLabel('Next track'));
+    final controlsCenterX = (previous.left + next.right) / 2;
+
+    expect(controlsCenterX, closeTo(boxRect.center.dx, 1.5));
+    expect(tester.takeException(), isNull);
+  });
 }
