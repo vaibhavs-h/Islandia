@@ -22,6 +22,7 @@ This repo has two parts:
   * **BLE devices** (Magic Mouse/Keyboard/Trackpad, many third-party accessories): live battery via the standard GATT Battery Service, with a 15s backstop poll since macOS has no push notification for a newly-connected peripheral.
   * **Classic devices** (headphones, earbuds, speakers — anything paired over A2DP): CoreBluetooth can't see these at all, so connect/disconnect comes from IOBluetooth instead. Battery for these comes from `bluetoothd`'s own diagnostic log (the same source macOS's own Bluetooth menu reads) — no root access or packet sniffing needed.
   * Either path surfaces a brief connect/disconnect notification; not AirPods, which use a separate undocumented protocol (see Planned).
+* **Download & file-transfer progress**: Live progress for anything saving into `~/Downloads` — the file's type icon and name, a progress bar with a percentage that counts smoothly, size and time remaining in the expanded view, pause/resume and cancel buttons (when the downloading app supports them), and, when it finishes, a completed card with the file icon, name and a "Show in Finder" button that stays 5 seconds (restarting if you open or press it). While music is playing, the progress card shows for 5 seconds when a download starts and then steps aside for Now Playing; with no music it stays until the download completes. Uses macOS's public file-progress API (the same one Finder and the Dock's Downloads stack read) rather than guessing from partial files, so it shows exactly what apps like Safari and Chromium browsers publish — an app that doesn't publish progress simply isn't shown.
 * **Wi-Fi network join/leave**: A brief notification when the current network changes, via CoreWLAN's real push API. Reading the network name requires Location Services authorization (an Apple-imposed anti-tracking gate, not a sandboxing issue) — silent with no fallback until granted.
 * **Microphone-, camera-, and screen-capture-in-use indicators**: Mic via a public CoreAudio property (doesn't work for Bluetooth microphones, only built-in/wired — needs no microphone permission of its own). Camera and screen capture both via the same underlying signal — WindowServer's own `StatusIndicator` logging, the same one driving macOS's own menu-bar dots, confirmed working for both native apps and browser-based (WebRTC) camera access. All three follow iOS's own privacy-indicator pattern: full prominence for 3 seconds, then recede to a small persistent dot at the pill's edge (or a brief fixed dot instead of a banner, for anything shorter than that) — overlaid on top of whatever else the island is showing, expanded or not, so a privacy signal can never be hidden.
 * **macOS Clock app mirroring** — timers, a stopwatch (with laps), and alarms, read from Clock's own private state and, for timers and the stopwatch, genuinely controllable from the island:
@@ -39,7 +40,7 @@ Several of the above depend on undocumented sources rather than a public API: ca
 **Planned, not yet built:**
 * AirPods battery (needs their undocumented Bluetooth protocol, not the standard GATT service above — deferred until there's real AirPods hardware on hand to verify a decoder against)
 * Calendar, screenshot drag-out, and a lock-screen pill (currently playing media only)
-* Downloads/file-transfer progress, and calls & meetings (the part that depends on third-party apps)
+* Calls & meetings (the part that depends on third-party apps)
 
 ---
 
@@ -153,7 +154,7 @@ Tracked in detail against the full build blueprint in `temp/ROADMAP_PROGRESS.md`
 1. **Core Shell & Activity Engine** *(done)* — the borderless pill, live notch detection, the priority stack, shared animation.
 2. **Core System Activities** *(mostly done)* — Now Playing, Battery, Audio Route, Bluetooth (BLE + Classic accessory battery/connectivity), Wi-Fi connect/disconnect, microphone/camera/screen-capture-in-use, and macOS Clock mirroring (timers, stopwatch, alarms — read *and* controlled) are all real. AirPods battery remains blocked (v1 tier) on their undocumented protocol — deferred until real hardware is on hand to verify a decoder against.
 3. **Weather & the Shelf** *(mostly done)* — Open-Meteo weather and the Shelf (drag in, drag out) are built; screenshot drag-out, calendar, and a lock-screen pill (currently playing media only) remain.
-4. **Power-User Activities** *(not started)* — downloads/file-transfer progress.
+4. **Power-User Activities** *(done)* — downloads/file-transfer progress.
 5. **Website** *(shipped)*.
 6. **Communications & Live Activities** *(later)* — calls/meetings — deliberately last, since these depend on the least stable APIs.
 7. **Ship** — direct download from our own website only (no App Store), with a time-limited trial that then requires a paid license. The first release ships unsigned, with a "how to open Islandia" guide on the download page (macOS's Open Anyway steps); Apple Developer Program enrollment and notarization come later, once it's being sold, so macOS accepts the download without a warning.

@@ -17,6 +17,9 @@ import '../providers/calamity_alert_provider.dart';
 import '../providers/camera_activity_activity.dart';
 import '../providers/camera_activity_provider.dart';
 import '../providers/clock_alarm_activity.dart';
+import '../providers/download_activity.dart';
+import '../providers/download_presentation.dart';
+import '../providers/download_provider.dart';
 import '../providers/clock_awareness_activity.dart';
 import '../providers/clock_awareness_provider.dart';
 import '../providers/microphone_activity_activity.dart';
@@ -219,6 +222,30 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   StreamSubscription<WeatherSnapshot>? _weatherSubscription;
   StreamSubscription<CalamityAlert>? _calamityAlertSubscription;
   StreamSubscription<ShelfSnapshot>? _shelfSubscription;
+  StreamSubscription<DownloadEvent>? _downloadSubscription;
+
+  /// How long the in-progress download card shows while Now Playing is
+  /// active, before stepping aside for it (the download itself carries on).
+  static const Duration _downloadPresentationWindow = Duration(seconds: 5);
+
+  List<DownloadTransfer> _downloadTransfers = const [];
+  Set<String> _knownDownloadIds = {};
+
+  /// See decideDownloadPresentation — the card already had its window
+  /// while music was active and stays hidden until a new transfer starts
+  /// or music stops.
+  bool _downloadSuppressed = false;
+  Timer? _downloadPresentationTimer;
+
+  /// Mirrors the Now Playing visibility the clock-tier resolver last
+  /// computed, so the download card knows whether to show briefly or stay.
+  bool _nowPlayingActiveForDownloads = false;
+
+  /// The completed card currently (or most recently) on screen — kept so
+  /// an interaction can re-register the same object to restart its 5s
+  /// clock (re-registering an id replaces it in place and restarts the
+  /// stack's timer).
+  Activity? _latestDownloadComplete;
 
   /// USGS/GDACS keep an event in their own feed for a while (e.g. an
   /// earthquake stays in USGS's "past day" feed for 24h), so native
@@ -317,6 +344,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _weatherSubscription?.cancel();
     _calamityAlertSubscription?.cancel();
     _shelfSubscription?.cancel();
+    _downloadSubscription?.cancel();
+    _downloadPresentationTimer?.cancel();
     super.dispose();
   }
 
@@ -400,6 +429,31 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       // _lastWeatherWasSevere's own doc comment.
       if (snapshot.isSevere && wasSevere == false) {
         _stack.register(buildSevereWeatherAlertActivity(snapshot));
+      }
+    });
+
+    // Native sends the complete in-flight list on every change. A finished
+    // event always precedes the final empty list, so the completed card
+    // registers first and the progress card leaves from beneath it.
+    _downloadSubscription = DownloadProvider.updates.listen((event) {
+      switch (event) {
+        case DownloadsActive(:final transfers):
+          final ids = transfers.map((t) => t.id).toSet();
+          final hasNewTransfer = ids.any((id) => !_knownDownloadIds.contains(id));
+          _knownDownloadIds = ids;
+          _downloadTransfers = transfers;
+          _refreshDownloadActivity(hasNewTransfer: hasNewTransfer);
+        case DownloadFinished(:final name, :final operation, :final completed, :final path):
+          if (completed) {
+            final activity = buildDownloadCompleteActivity(
+              name: name,
+              operation: operation,
+              path: path,
+              onControlPressed: _touchDownloadCards,
+            );
+            _latestDownloadComplete = activity;
+            _stack.register(activity);
+          }
       }
     });
 
@@ -621,6 +675,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     final nowPlaying = _lastNowPlaying;
     _nowPlayingVisibility.update(isPlaying: nowPlaying?.isPlaying ?? false);
     final nowPlayingVisible = nowPlaying != null && !_nowPlayingVisibility.isHidden;
+    final nowPlayingActivityChanged = _nowPlayingActiveForDownloads != nowPlayingVisible;
+    _nowPlayingActiveForDownloads = nowPlayingVisible;
 
     final snapshot = _lastClockAwarenessSnapshot;
     final hasStopwatch = snapshot?.stopwatch != null;
@@ -682,6 +738,66 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         _stack.remove('clock-awareness-$_clockAwarenessViewGeneration');
         _stack.remove('now-playing');
     }
+    // Whether music is active decides how the download card behaves (brief
+    // vs. persistent), so re-decide whenever that flips.
+    if (nowPlayingActivityChanged) _refreshDownloadActivity();
+  }
+
+  /// Applies decideDownloadPresentation: with music active the progress
+  /// card shows for [_downloadPresentationWindow] when a transfer starts,
+  /// then steps aside for Now Playing; without music it stays until the
+  /// transfer ends.
+  void _refreshDownloadActivity({bool hasNewTransfer = false}) {
+    final decision = decideDownloadPresentation(
+      hasTransfers: _downloadTransfers.isNotEmpty,
+      nowPlayingActive: _nowPlayingActiveForDownloads,
+      hasNewTransfer: hasNewTransfer,
+      suppressed: _downloadSuppressed,
+      timerRunning: _downloadPresentationTimer != null,
+    );
+    _downloadSuppressed = decision.suppressed;
+    if (decision.cancelTimer) {
+      _downloadPresentationTimer?.cancel();
+      _downloadPresentationTimer = null;
+    }
+    if (decision.show) {
+      _stack.register(buildDownloadActivity(_downloadTransfers, onControlPressed: _touchDownloadCards));
+    } else {
+      _stack.remove('downloads');
+    }
+    if (decision.restartTimer) _restartDownloadPresentationTimer();
+  }
+
+  void _restartDownloadPresentationTimer() {
+    _downloadPresentationTimer?.cancel();
+    _downloadPresentationTimer = Timer(_downloadPresentationWindow, () {
+      _downloadPresentationTimer = null;
+      // Deliberately ignores the cursor: the window is a plain 5s from the
+      // last open/press, whether or not the pointer is resting on the card.
+      _downloadSuppressed = true;
+      _stack.remove('downloads');
+    });
+  }
+
+  /// Opening the expanded view or pressing something on a download card
+  /// restarts that card's own 5s clock — the progress card's step-aside
+  /// timer, or the completed card's dismissal — so it never vanishes
+  /// right as the user reaches for it.
+  void _restartDownloadCardClocks() {
+    if (_stack.top?.id == 'downloads' && _downloadPresentationTimer != null) {
+      _restartDownloadPresentationTimer();
+    }
+    final completed = _latestDownloadComplete;
+    if (completed != null && _stack.top?.id == completed.id) {
+      _stack.register(completed);
+    }
+  }
+
+  /// A button press on a download card: restart both the card's clock and
+  /// the island's auto-collapse countdown.
+  void _touchDownloadCards() {
+    _restartDownloadCardClocks();
+    _startAutoCollapseTimer();
   }
 
   /// Called the instant the island's own Pause button is tapped — see
@@ -778,6 +894,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _contentTransition.forward();
     _applyFrame(animated: true);
     _startAutoCollapseTimer();
+    _restartDownloadCardClocks();
   }
 
   void _handleOutsideClick() {
