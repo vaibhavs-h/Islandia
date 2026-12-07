@@ -20,7 +20,9 @@ import 'package:flutter/widgets.dart';
 /// - `alert`: a brief, self-dismissing notification — Wi-Fi connect/
 ///   disconnect, low battery, a mic/camera/screen-capture indicator, an
 ///   alarm created/deleted/edited/enabled/disabled, a severe-weather or
-///   calamity alert.
+///   calamity alert. The one exception to "brief" is in-progress file
+///   transfers, which stay for as long as something is actually
+///   transferring.
 /// - `clock`: **Now Playing lives at this tier too** — it doesn't get its
 ///   own named value because neither it nor the Clock's timer/stopwatch
 ///   view has one FIXED priority relative to each other; which ONE of
