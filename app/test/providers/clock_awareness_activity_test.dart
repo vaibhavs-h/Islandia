@@ -155,7 +155,7 @@ void main() {
       expect(find.text('Timer'), findsNothing);
     });
 
-    testWidgets('a ringing timer shows its name + "done", not a stale 00:00:00 countdown', (tester) async {
+    testWidgets('a ringing timer shows its name + "Timer Done", not a stale 00:00:00 countdown', (tester) async {
       // Regression: native keeps reporting the fired timer's last-read
       // remaining time (near/at zero) for the whole ringing window (see
       // ClockActivityChannel.emit()) — rendering that number as a

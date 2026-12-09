@@ -22,6 +22,7 @@ import '../providers/download_presentation.dart';
 import '../providers/download_provider.dart';
 import '../providers/clock_awareness_activity.dart';
 import '../providers/clock_awareness_provider.dart';
+import '../providers/ringing_card.dart';
 import '../providers/microphone_activity_activity.dart';
 import '../providers/microphone_activity_provider.dart';
 import '../providers/now_playing_activity.dart';
@@ -645,10 +646,38 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// a popularity contest against them.
   void _refreshRingingTimerActivity(ClockAwarenessSnapshot snapshot) {
     if (snapshot.isAlarmRinging) {
-      _stack.register(buildTimerRingingActivity(snapshot));
+      _stack.register(buildTimerRingingActivity(
+        snapshot,
+        onDismiss: () => ClockAwarenessControl.ringingAction('stop'),
+        onRepeat: () => ClockAwarenessControl.ringingAction('repeat'),
+      ));
     } else {
       _stack.remove('timer-ringing');
     }
+
+    // Restored: the refactor that split out timer-ringing dropped this
+    // registration, so a ringing scheduled alarm never reached the pill.
+    if (snapshot.isScheduledAlarmRinging) {
+      _stack.register(buildAlarmRingingActivity(
+        alarm: _alarmFiringNow(snapshot.alarms),
+        now: DateTime.now(),
+        onSnooze: () => ClockAwarenessControl.ringingAction('snooze'),
+        onStop: () => ClockAwarenessControl.ringingAction('stop'),
+      ));
+    } else {
+      _stack.remove('alarm-ringing');
+    }
+  }
+
+  /// The alarm scheduled for this minute, if any — the ringing log line
+  /// carries no alarm id, but an alarm rings at its own scheduled time.
+  static ClockAlarm? _alarmFiringNow(List<ClockAlarm> alarms) {
+    final now = DateTime.now();
+    for (final alarm in alarms) {
+      final scheduled = DateTime(now.year, now.month, now.day, alarm.hour, alarm.minute);
+      if (now.difference(scheduled).abs() <= const Duration(minutes: 1)) return alarm;
+    }
+    return null;
   }
 
   /// Decides which ONE of {Stopwatch, Timer, Now Playing} — if any — holds
@@ -880,7 +909,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // interaction model instead of tap-to-expand (see _handleHoverEnter and
     // ShelfChannel.swift).
     final topPriority = _stack.top?.priority;
-    if (topPriority == ActivityPriority.ringingEvent || topPriority == ActivityPriority.shelf) return;
+    if (topPriority == ActivityPriority.shelf) return;
     if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) {
       _expand();
     }
@@ -1305,7 +1334,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                             // independent of the resize.
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
-                            color: top?.priority == ActivityPriority.ringingEvent ? const Color(0xFF3A1414) : Colors.black,
+                            color: top?.priority == ActivityPriority.ringingEvent ? ringingBackground : Colors.black,
                             alignment: Alignment.topCenter,
                             child: top == null
                                 ? const SizedBox.shrink()
@@ -1315,6 +1344,28 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                   ),
                           );
                         },
+                      ),
+                      // A ringing timer/alarm gets a thin red edge — the
+                      // collapsed pill's is brighter, like a glow.
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            opacity: top?.priority == ActivityPriority.ringingEvent ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(radius),
+                                border: Border.all(
+                                  color: ringingBorder.withValues(
+                                    alpha: _state == LifecycleState.expanded || _state == LifecycleState.interactive ? 0.28 : 0.6,
+                                  ),
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                       // The privacy dots overlay whatever's currently
                       // showing, collapsed or expanded — something as

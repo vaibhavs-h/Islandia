@@ -6,6 +6,7 @@ import '../engine/activity.dart';
 import '../shell/motion_widgets.dart';
 import 'clock_awareness_provider.dart';
 import 'duration_format.dart';
+import 'ringing_card.dart';
 
 /// Which of the two views [buildClockAwarenessActivity] should currently
 /// show. A stopwatch running alongside a timer is the only case where these
@@ -132,12 +133,36 @@ Activity buildClockAwarenessActivity(
 /// *timer* ringing flag, confusingly named for historical reasons the
 /// snapshot's own doc comment explains — and removes it the instant that
 /// goes false again), not a fixed timeout.
-Activity buildTimerRingingActivity(ClockAwarenessSnapshot snapshot) {
+///
+/// [onDismiss]/[onRepeat] are the expanded card's two buttons — they act on
+/// the system's own timer notification (see ClockAwarenessControl.ringingAction).
+Activity buildTimerRingingActivity(ClockAwarenessSnapshot snapshot, {VoidCallback? onDismiss, VoidCallback? onRepeat}) {
+  final timer = snapshot.soonest;
+  final rawTitle = timer?.title ?? '';
+  final title = rawTitle.isEmpty ? 'Timer' : rawTitle;
   return Activity(
     id: 'timer-ringing',
     priority: ActivityPriority.ringingEvent,
-    collapsedBuilder: (context, state) => _ClockAwarenessCollapsed(snapshot: snapshot, view: ClockAwarenessView.timer),
-    expandedBuilder: (context, state) => _ClockAwarenessExpanded(snapshot: snapshot, view: ClockAwarenessView.timer),
+    collapsedBuilder: (context, state) => RingingCollapsed(
+      icon: Icons.notifications_active,
+      title: title,
+      status: 'Timer Done',
+      time: '00:00',
+      semanticsLabel: '$title done.',
+    ),
+    expandedBuilder: (context, state) => RingingExpanded(
+      headerIcon: Icons.timer_outlined,
+      header: '$title \u2022 Timer Finished',
+      time: '00:00',
+      statusIcon: Icons.notifications_active,
+      status: "Time's up",
+      quietLabel: 'Dismiss',
+      onQuiet: onDismiss ?? () {},
+      primaryLabel: 'Repeat',
+      primaryTone: RingingActionTone.warm,
+      onPrimary: onRepeat ?? () {},
+      semanticsLabel: '$title done. Time\'s up.',
+    ),
   );
 }
 

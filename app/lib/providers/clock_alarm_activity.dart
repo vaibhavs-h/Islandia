@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../engine/activity.dart';
 import '../shell/motion_widgets.dart';
 import 'clock_awareness_provider.dart';
+import 'ringing_card.dart';
 
 /// Each call gets its own id — same reasoning as
 /// wifi_connection_activity.dart's own sequence counter: a set-then-delete
@@ -62,56 +63,48 @@ Activity buildAlarmAlertActivity({required ClockAlarm alarm, required AlarmChang
 /// queue politely behind Now Playing or battery. Below only the Shelf,
 /// which always wins regardless of what's ringing.
 ///
-/// No specific alarm name shown, deliberately — see
-/// ClockAwarenessSnapshot.isScheduledAlarmRinging's own doc comment for
-/// why there's no reliable way to know *which* alarm from `alarms` is
-/// the one currently ringing (a fired alarm never drops out of that
-/// list, and the underlying log line carries no per-alarm identifier).
-Activity buildAlarmRingingActivity() {
+/// [alarm] is the alarm that just fired when the shell can tell which one
+/// it was (the one scheduled for this minute — the ringing log line itself
+/// carries no alarm id, see ClockAwarenessSnapshot.isScheduledAlarmRinging);
+/// otherwise the pill falls back to [now]'s clock time and a plain "Alarm"
+/// header rather than guessing a name.
+///
+/// [onSnooze]/[onStop] are the expanded card's two buttons — they act on
+/// the system's own alarm notification (see ClockAwarenessControl.ringingAction).
+Activity buildAlarmRingingActivity({ClockAlarm? alarm, DateTime? now, VoidCallback? onSnooze, VoidCallback? onStop}) {
+  final time = alarm?.formattedTime() ?? _clockTime(now ?? DateTime.now());
+  final name = alarm?.title.trim() ?? '';
+  // Clock names an unnamed alarm literally "Alarm" — repeating it after the
+  // leading "Alarm" would read "Alarm • Alarm".
+  final label = (name.isEmpty || name == 'Alarm') ? null : name;
   return Activity(
     id: 'alarm-ringing',
     priority: ActivityPriority.ringingEvent,
-    collapsedBuilder: (context, state) => const _AlarmRingingContent(expanded: false),
-    expandedBuilder: (context, state) => const _AlarmRingingContent(expanded: true),
+    collapsedBuilder: (context, state) => RingingCollapsed(
+      icon: Icons.alarm,
+      title: 'Alarm',
+      status: 'Ringing',
+      time: time,
+      semanticsLabel: 'Alarm ringing, $time.',
+    ),
+    expandedBuilder: (context, state) => RingingExpanded(
+      headerIcon: Icons.alarm,
+      header: label == null ? 'Alarm' : 'Alarm \u2022 $label',
+      time: time,
+      statusIcon: Icons.notifications_active,
+      status: 'Alarm ringing',
+      quietLabel: 'Snooze',
+      onQuiet: onSnooze ?? () {},
+      primaryLabel: 'Stop',
+      primaryTone: RingingActionTone.danger,
+      onPrimary: onStop ?? () {},
+      semanticsLabel: 'Alarm ringing, $time.',
+    ),
   );
 }
 
-class _AlarmRingingContent extends StatelessWidget {
-  const _AlarmRingingContent({required this.expanded});
-
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
-    final iconSize = expanded ? 20.0 : 18.0;
-    final fontSize = expanded ? 17.0 : 15.0;
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.alarm, color: Colors.white, size: iconSize),
-        SizedBox(width: expanded ? 10 : 9),
-        Text(
-          'Alarm ringing',
-          style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-          textAlign: TextAlign.center,
-        ),
-      ],
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Semantics(
-        label: 'Alarm ringing.',
-        excludeSemantics: true,
-        liveRegion: true,
-        // Centered in both the collapsed pill and the expanded card —
-        // deliberately, explicitly asked for as different from
-        // wifi_connection_activity.dart's own convention (collapsed
-        // left-aligned, expanded centered), specifically for alarms.
-        child: Center(child: row),
-      ),
-    );
-  }
-}
+String _clockTime(DateTime t) =>
+    ClockAlarm(id: '', title: '', hour: t.hour, minute: t.minute, enabled: true).formattedTime();
 
 class _AlarmAlertContent extends StatelessWidget {
   const _AlarmAlertContent({required this.alarm, required this.kind, required this.expanded});
