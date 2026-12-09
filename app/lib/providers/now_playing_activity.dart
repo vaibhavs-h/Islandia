@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'audio_route_provider.dart';
 import 'duration_format.dart';
 import 'now_playing_provider.dart';
@@ -351,65 +352,79 @@ class _NowPlayingExpandedState extends State<_NowPlayingExpanded> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Semantics(
-                      button: true,
-                      label: 'Open ${snapshot.title} in its app',
-                      onTap: _activateSourceApp,
-                      excludeSemantics: true,
-                      child: GestureDetector(
+                    StagedText(
+                      child: Semantics(
+                        button: true,
+                        label: 'Open ${snapshot.title} in its app',
                         onTap: _activateSourceApp,
-                        child: Text(
-                          snapshot.title,
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        excludeSemantics: true,
+                        child: PressFeedback(
+                          borderRadius: BorderRadius.circular(4),
+                          pressedScale: 0.98,
+                          child: GestureDetector(
+                            onTap: _activateSourceApp,
+                            child: Text(
+                              snapshot.title,
+                              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                     if (snapshot.artist != null) ...[
                       const SizedBox(height: 1),
-                      Text(
-                        snapshot.artist!,
-                        style: const TextStyle(color: Colors.white60, fontSize: 13),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      StagedText(
+                        child: Text(
+                          snapshot.artist!,
+                          style: const TextStyle(color: Colors.white60, fontSize: 13),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                     if (showsAudioRoute) ...[
                       SizedBox(height: isDense ? 1 : 2),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.speaker_group, color: Colors.white38, size: 12),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              widget.audioRoute!.name,
-                              style: const TextStyle(color: Colors.white38, fontSize: 11),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                      StagedText(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.speaker_group, color: Colors.white38, size: 12),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                widget.audioRoute!.name,
+                                style: const TextStyle(color: Colors.white38, fontSize: 11),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                     SizedBox(height: isDense ? 2 : 8),
                     if (progress != null) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 4,
-                          backgroundColor: Colors.white24,
-                          valueColor: const AlwaysStoppedAnimation(Colors.white),
+                      StagedControls(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 4,
+                            backgroundColor: Colors.white24,
+                            valueColor: const AlwaysStoppedAnimation(Colors.white),
+                          ),
                         ),
                       ),
                       SizedBox(height: isDense ? 3 : 5),
-                      Text(
-                        '${formatDuration(elapsed)} / ${formatDuration(duration!)}',
-                        style: const TextStyle(color: Colors.white60, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      StagedControls(
+                        child: Text(
+                          '${formatDuration(elapsed)} / ${formatDuration(duration!)}',
+                          style: const TextStyle(color: Colors.white60, fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                     SizedBox(height: isDense ? 4 : 6),
@@ -425,40 +440,42 @@ class _NowPlayingExpandedState extends State<_NowPlayingExpanded> {
                     // flow (its height still counts toward the fit).
                     Transform.translate(
                       offset: const Offset(-(artworkSize + artworkGap) / 2, 0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _ControlButton(
-                            icon: CupertinoIcons.backward_fill,
-                            label: 'Previous track',
-                            compact: isDense,
-                            onTap: () {
-                              NowPlayingProvider.send(NowPlayingProvider.commandPreviousTrack);
-                              widget.onControlPressed();
-                            },
-                          ),
-                          const SizedBox(width: 10),
-                          _ControlButton(
-                            icon: snapshot.isPlaying ? CupertinoIcons.pause_solid : CupertinoIcons.play_arrow_solid,
-                            label: snapshot.isPlaying ? 'Pause' : 'Play',
-                            compact: isDense,
-                            onTap: () {
-                              NowPlayingProvider.send(NowPlayingProvider.commandTogglePlayPause);
-                              widget.onControlPressed();
-                            },
-                            filled: true,
-                          ),
-                          const SizedBox(width: 10),
-                          _ControlButton(
-                            icon: CupertinoIcons.forward_fill,
-                            label: 'Next track',
-                            compact: isDense,
-                            onTap: () {
-                              NowPlayingProvider.send(NowPlayingProvider.commandNextTrack);
-                              widget.onControlPressed();
-                            },
-                          ),
-                        ],
+                      child: StagedControls(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _ControlButton(
+                              icon: CupertinoIcons.backward_fill,
+                              label: 'Previous track',
+                              compact: isDense,
+                              onTap: () {
+                                NowPlayingProvider.send(NowPlayingProvider.commandPreviousTrack);
+                                widget.onControlPressed();
+                              },
+                            ),
+                            const SizedBox(width: 10),
+                            _ControlButton(
+                              icon: snapshot.isPlaying ? CupertinoIcons.pause_solid : CupertinoIcons.play_arrow_solid,
+                              label: snapshot.isPlaying ? 'Pause' : 'Play',
+                              compact: isDense,
+                              onTap: () {
+                                NowPlayingProvider.send(NowPlayingProvider.commandTogglePlayPause);
+                                widget.onControlPressed();
+                              },
+                              filled: true,
+                            ),
+                            const SizedBox(width: 10),
+                            _ControlButton(
+                              icon: CupertinoIcons.forward_fill,
+                              label: 'Next track',
+                              compact: isDense,
+                              onTap: () {
+                                NowPlayingProvider.send(NowPlayingProvider.commandNextTrack);
+                                widget.onControlPressed();
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -479,10 +496,16 @@ class _NowPlayingExpandedState extends State<_NowPlayingExpanded> {
                   label: 'Open ${snapshot.title} in its app',
                   onTap: _activateSourceApp,
                   excludeSemantics: true,
-                  child: GestureDetector(
-                    key: const ValueKey('now-playing-artwork'),
-                    onTap: _activateSourceApp,
-                    child: _Artwork(snapshot: snapshot, size: artworkSize),
+                  child: StagedIcon(
+                    child: PressFeedback(
+                      borderRadius: BorderRadius.circular(artworkSize / 5),
+                      pressedScale: 0.98,
+                      child: GestureDetector(
+                        key: const ValueKey('now-playing-artwork'),
+                        onTap: _activateSourceApp,
+                        child: _Artwork(snapshot: snapshot, size: artworkSize),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -519,15 +542,18 @@ class _ControlButton extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       onTap: onTap,
-      child: Material(
-        color: filled ? Colors.white : Colors.transparent,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsets.all(compact ? 6 : 7),
-            child: Icon(icon, color: filled ? Colors.black : Colors.white, size: 20),
+      child: PressFeedback(
+        borderRadius: BorderRadius.circular(24),
+        child: Material(
+          color: filled ? Colors.white : Colors.transparent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 6 : 7),
+              child: Icon(icon, color: filled ? Colors.black : Colors.white, size: 20),
+            ),
           ),
         ),
       ),
