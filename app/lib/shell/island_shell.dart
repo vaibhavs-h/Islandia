@@ -37,6 +37,7 @@ import '../providers/wifi_connection_activity.dart';
 import '../providers/wifi_connection_provider.dart';
 import 'island_window_channel.dart';
 import 'motion.dart';
+import 'motion_widgets.dart';
 import 'pill_geometry.dart';
 import 'privacy_indicator.dart';
 
@@ -109,13 +110,16 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   // slow settle late — so deriving content opacity from the real, current
   // height (as this used to) made the cross-fade front-load into the first
   // fraction of the transition: it'd finish while the box was still gently
-  // growing for the rest of the 700ms, reading as a fast, separate snap
-  // rather than one smooth motion. An independently-clocked animation, same
-  // duration, gives content its own paced fade — exactly how the color tint
-  // above already handles this (see AnimatedContainer's `color` below).
+  // growing, reading as a fast, separate snap rather than one smooth motion.
+  // An independently-clocked animation gives content its own paced fade.
+  // Expanding and collapsing have their own durations (the collapse clock
+  // includes the short lead-in before the window starts to contract), and
+  // IslandMotion.expansionFades turns this one value into each layer's
+  // opacity and glide for whichever direction it's travelling.
   late final AnimationController _contentTransition = AnimationController(
     vsync: this,
     duration: IslandMotion.expansionDuration,
+    reverseDuration: IslandMotion.collapseLeadIn + IslandMotion.collapseDuration,
   );
 
   /// 0 when nothing but the battery fallback is showing (the dots' normal,
@@ -271,7 +275,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   // _targetContentSize flips to _collapsedSize the instant _collapse() sets
   // _state to `collapsing` — synchronous, no animation. _contentTransition's
-  // fade-out is not: it takes the full 700ms to reach 0. Using
+  // fade-out is not: it takes the whole collapse clock to reach 0. Using
   // _targetContentSize directly as the expanded overlay's box during that
   // window sized it for the *collapsed* pill while still trying to render
   // full expanded content — a RenderFlex overflow. This holds the last real
@@ -969,7 +973,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // this expands again.
     _timerHeldByPause = false;
     setState(() => _state = LifecycleState.collapsing);
-    _applyFrame(animated: true).then((_) {
+    _applyFrame(animated: true, collapsing: true).then((_) {
       if (mounted) setState(() => _state = LifecycleState.collapsed);
     });
   }
@@ -988,7 +992,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     };
   }
 
-  Future<void> _applyFrame({required bool animated}) async {
+  Future<void> _applyFrame({required bool animated, bool collapsing = false}) async {
+    // On collapse the content clears first; the window starts to contract a
+    // beat later (see IslandMotion.collapseLeadIn).
+    if (animated && collapsing) await Future<void>.delayed(IslandMotion.collapseLeadIn);
+    if (!mounted) return;
     final screen = _screen;
     if (screen == null) return;
     final targetSize = _targetContentSize;
@@ -999,7 +1007,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       y: frame.top,
       width: frame.width,
       height: frame.height,
-      duration: animated ? IslandMotion.expansionDuration : Duration.zero,
+      duration: !animated
+          ? Duration.zero
+          : (collapsing ? IslandMotion.collapseDuration : IslandMotion.expansionDuration),
+      curve: collapsing ? IslandMotion.collapseCurvePoints : IslandMotion.expansionCurvePoints,
     );
   }
 
@@ -1021,9 +1032,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// need every activity's content rewritten as one Stack with lerped
   /// Positioned geometry, a bigger follow-up), but it replaces every
   /// "sudden appearance" in the shell with an actual transition.
-  Widget _crossFadedContent(BuildContext context, Activity top, double t, Size contentSize) {
-    final showCollapsed = t < 1.0;
-    final showExpanded = t > 0.0;
+  Widget _crossFadedContent(BuildContext context, Activity top, Size contentSize) {
+    final fades = IslandMotion.expansionFades(_contentTransition.value, _contentTransition.status);
+    final showCollapsed = fades.collapsedOpacity > 0.0;
+    final showExpanded = fades.expandedOpacity > 0.0;
     // See _topIdGeneration's doc comment — this, not top.id alone, is what
     // AnimatedSwitcher below keys its children on.
     final entryKey = ValueKey('${top.id}#$_topIdGeneration');
@@ -1031,26 +1043,32 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       alignment: Alignment.topCenter,
       children: [
         if (showCollapsed)
-          Opacity(
-            opacity: 1.0 - t,
-            child: AnimatedSwitcher(
-              duration: IslandMotion.activitySwapDuration,
-              transitionBuilder: _sequentialFadeTransitionBuilder,
-              child: KeyedSubtree(
-                key: entryKey,
-                child: _sizedOverlay(top.collapsedBuilder(context, _state), _collapsedSize),
+          Transform.translate(
+            offset: Offset(0, fades.collapsedDy),
+            child: Opacity(
+              opacity: fades.collapsedOpacity.clamp(0.0, 1.0),
+              child: AnimatedSwitcher(
+                duration: IslandMotion.activitySwapDuration,
+                transitionBuilder: _sequentialFadeTransitionBuilder,
+                child: KeyedSubtree(
+                  key: entryKey,
+                  child: _sizedOverlay(top.collapsedBuilder(context, _state), _collapsedSize),
+                ),
               ),
             ),
           ),
         if (showExpanded)
-          Opacity(
-            opacity: t,
-            child: AnimatedSwitcher(
-              duration: IslandMotion.activitySwapDuration,
-              transitionBuilder: _sequentialFadeTransitionBuilder,
-              child: KeyedSubtree(
-                key: entryKey,
-                child: _sizedOverlay(top.expandedBuilder(context, _state), contentSize),
+          Transform.translate(
+            offset: Offset(0, fades.expandedDy),
+            child: Opacity(
+              opacity: fades.expandedOpacity.clamp(0.0, 1.0),
+              child: AnimatedSwitcher(
+                duration: IslandMotion.activitySwapDuration,
+                transitionBuilder: _sequentialFadeTransitionBuilder,
+                child: KeyedSubtree(
+                  key: entryKey,
+                  child: _sizedOverlay(top.expandedBuilder(context, _state), contentSize),
+                ),
               ),
             ),
           ),
@@ -1096,16 +1114,34 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// frame instead of once, so `animation.status` is read live as the
   /// controller actually ticks (genuinely `.forward`/`.reverse` by then,
   /// not the one-time pre-tick `.dismissed` snapshot).
+  static const double _swapOutMs = 140;
+  static const double _swapTotalMs = 360;
+
   static Widget _sequentialFadeTransitionBuilder(Widget child, Animation<double> animation) {
     return AnimatedBuilder(
       animation: animation,
       child: child,
       builder: (context, child) {
+        // One activity tucks up into the notch while it fades out (first
+        // 140ms, ease-in); the next slides down into place while it fades in
+        // (remaining 220ms, ease-out) — a stow-and-return, not a cross-fade.
         final isOutgoing = animation.status == AnimationStatus.reverse;
-        final curved = isOutgoing
-            ? CurvedAnimation(parent: animation, curve: const Interval(0.5, 1.0))
-            : CurvedAnimation(parent: animation, curve: const Interval(0.0, 0.5));
-        return FadeTransition(opacity: curved, child: child);
+        final outEnd = _swapOutMs / _swapTotalMs;
+        final double progress;
+        if (isOutgoing) {
+          // Reverse: the controller runs 1 → 0; the outgoing child leaves
+          // over its own first 140ms, i.e. while the value is 1 → (1 − outEnd).
+          progress = Curves.easeIn.transform(((1.0 - animation.value) / outEnd).clamp(0.0, 1.0));
+          return Opacity(
+            opacity: (1.0 - progress).clamp(0.0, 1.0),
+            child: Transform.translate(offset: Offset(0, -6.0 * progress), child: child),
+          );
+        }
+        progress = Curves.easeOutCubic.transform(((animation.value - outEnd) / (1.0 - outEnd)).clamp(0.0, 1.0));
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: Transform.translate(offset: Offset(0, -6.0 * (1.0 - progress)), child: child),
+        );
       },
     );
   }
@@ -1262,15 +1298,19 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                       AnimatedBuilder(
                         animation: _contentTransition,
                         builder: (context, _) {
-                          final contentT = IslandMotion.expansionCurve.transform(_contentTransition.value);
                           return AnimatedContainer(
-                            duration: IslandMotion.expansionDuration,
-                            curve: IslandMotion.expansionCurve,
+                            // The ringing tint comes and goes over 220ms,
+                            // independent of the resize.
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
                             color: top?.priority == ActivityPriority.ringingEvent ? const Color(0xFF3A1414) : Colors.black,
                             alignment: Alignment.topCenter,
                             child: top == null
                                 ? const SizedBox.shrink()
-                                : _crossFadedContent(context, top, contentT, contentSize),
+                                : IslandExpansion(
+                                    animation: _contentTransition,
+                                    child: _crossFadedContent(context, top, contentSize),
+                                  ),
                           );
                         },
                       ),

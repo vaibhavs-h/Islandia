@@ -76,13 +76,15 @@ class IslandWindowChannel {
   /// The window frame IS the pill — animating it natively (rather than a
   /// second Dart-side AnimatedContainer with its own duration/curve) is what
   /// keeps chrome and content moving as one surface. `duration == Duration.zero`
-  /// snaps instantly.
+  /// snaps instantly. [curve] is the cubic-bezier's four control points
+  /// (x1, y1, x2, y2); native falls back to the expand curve without it.
   static Future<void> animateToFrame({
     required double x,
     required double y,
     required double width,
     required double height,
     required Duration duration,
+    List<double>? curve,
   }) {
     return _channel.invokeMethod('animateToFrame', {
       'x': x,
@@ -90,6 +92,7 @@ class IslandWindowChannel {
       'width': width,
       'height': height,
       'durationMs': duration.inMilliseconds.toDouble(),
+      'curve': ?curve,
     });
   }
 

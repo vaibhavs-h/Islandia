@@ -76,7 +76,9 @@ enum IslandWindowChannel {
         // at the one seam between the two coordinate systems.
         let originY = screen.frame.maxY - y - height
         let targetFrame = NSRect(x: x, y: originY, width: width, height: height)
-        window.setPillFrame(targetFrame, animated: durationMs > 0, durationSeconds: durationMs / 1000.0)
+        let curve = (args["curve"] as? [Double])?.map { Float($0) }
+        window.setPillFrame(
+          targetFrame, animated: durationMs > 0, durationSeconds: durationMs / 1000.0, curve: curve)
         result(nil)
 
       case "setInteractive":

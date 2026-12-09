@@ -147,17 +147,22 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   /// wants no animation). Keep this timing function in sync with
   /// `IslandMotion.expansionDuration`/`expansionCurve` on the Dart side —
   /// they're meant to read as one motion, not two.
-  func setPillFrame(_ rect: NSRect, animated: Bool, durationSeconds: TimeInterval) {
+  ///
+  /// `curve` is the four cubic-bezier control points (x1, y1, x2, y2); it
+  /// defaults to the expand curve. Collapse passes its own, calmer one.
+  func setPillFrame(_ rect: NSRect, animated: Bool, durationSeconds: TimeInterval, curve: [Float]? = nil) {
     guard animated, durationSeconds > 0 else {
       setFrame(rect, display: true)
       return
     }
+    let points = (curve?.count == 4) ? curve! : [0.16, 1.0, 0.3, 1.0]
     NSAnimationContext.runAnimationGroup { context in
       context.duration = durationSeconds
-      // Pure ease-out, no overshoot — even a subtle bounce is a brief
-      // reversal in velocity, which reads as snappy rather than smooth.
-      // Keep in sync with IslandMotion.expansionCurve on the Dart side.
-      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+      // No overshoot — even a subtle bounce is a brief reversal in
+      // velocity, which reads as snappy rather than smooth. Keep in sync
+      // with IslandMotion.expansionCurve / collapseCurve on the Dart side.
+      context.timingFunction = CAMediaTimingFunction(
+        controlPoints: points[0], points[1], points[2], points[3])
       self.animator().setFrame(rect, display: true)
     }
   }
