@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'calamity_alert_provider.dart';
 
 /// A nearby natural-disaster alert (§05, Phase 3) — P2 important,
@@ -54,17 +55,22 @@ class _CalamityAlertContent extends StatelessWidget {
     final label = alert.place.isEmpty ? alert.headline : '${alert.headline}, ${alert.place}';
     final iconSize = expanded ? 20.0 : 18.0;
     final fontSize = expanded ? 17.0 : 15.0;
+    // The stagger only applies to the expanded card; the collapsed pill is left exactly as it was.
+    Widget stagedIcon(Widget w) => expanded ? StagedIcon(child: w) : w;
+    Widget stagedText(Widget w) => expanded ? StagedText(child: w) : w;
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(_iconFor(alert.kind), color: Colors.white, size: iconSize),
+        stagedIcon(Icon(_iconFor(alert.kind), color: Colors.white, size: iconSize)),
         SizedBox(width: expanded ? 10 : 9),
         Flexible(
-          child: Text(
-            label,
-            style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-            overflow: TextOverflow.ellipsis,
-            textAlign: expanded ? TextAlign.center : TextAlign.start,
+          child: stagedText(
+            Text(
+              label,
+              style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
+              overflow: TextOverflow.ellipsis,
+              textAlign: expanded ? TextAlign.center : TextAlign.start,
+            ),
           ),
         ),
       ],
