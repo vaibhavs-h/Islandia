@@ -39,25 +39,19 @@ class IslandMotion {
   /// [expansionDuration]. See IslandShell._crossFadedContent.
   static const Duration activitySwapDuration = Duration(milliseconds: 360);
 
-  /// The Shelf's own arrival entrance (scale-and-settle) — see
-  /// shelf_activity.dart's _ArrivalAnimated. Deliberately allowed a touch of
-  /// overshoot ([shelfArrivalCurve]), unlike every other motion constant
-  /// here: an item *landing* with a little weight reads as more premium
-  /// than a plain ease-in, and this is the one Shelf moment confirmed as
-  /// wanting exactly that (a scale-up-then-settle, not a flat fade) rather
-  /// than matching the rest of the app's deliberately bounce-free house
-  /// style.
-  static const Duration shelfArrivalDuration = Duration(milliseconds: 450);
-  static const Curve shelfArrivalCurve = Curves.easeOutBack;
+  /// The Shelf's arrival: the icon drops in and settles with a little
+  /// weight ([popCurve]); the text follows a beat later. The outer shell never
+  /// overshoots. See shelf_activity.dart's _ArrivalAnimated.
+  static const Duration shelfArrivalDuration = Duration(milliseconds: 400);
 
-  /// The Shelf's two exit transitions — a successful drag-out (calmer,
-  /// confirms with a brief checkmark) vs. a delete (snappier, sharper) —
-  /// see shelf_activity.dart's _ShelfExitAnimated. island_shell.dart's own
-  /// Shelf listener waits exactly one of these durations (matching
-  /// [emptyReason]) before actually removing the activity from the stack,
-  /// so the animation has time to play out on real, still-registered
+  /// The Shelf's two exit transitions — a successful drag-out (calmer: a
+  /// checkmark draws on, holds, then fades) vs. a delete (snappier: the bin's
+  /// lid snaps shut and the card contracts) — see shelf_activity.dart's
+  /// _ShelfExitAnimated. island_shell.dart's own Shelf listener waits exactly
+  /// one of these durations (matching [emptyReason]) before removing the
+  /// activity from the stack, so the animation plays on real, still-registered
   /// content instead of being cut off by an immediate removal.
-  static const Duration shelfDragOutExitDuration = Duration(milliseconds: 550);
+  static const Duration shelfDragOutExitDuration = Duration(milliseconds: 470);
   static const Duration shelfDeleteExitDuration = Duration(milliseconds: 260);
   static const Curve shelfExitCurve = Curves.easeInCubic;
 

@@ -1,16 +1,20 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islandia/engine/activity.dart';
 import 'package:islandia/providers/shelf_activity.dart';
 import 'package:islandia/providers/shelf_provider.dart';
+import 'package:islandia/shell/motion_widgets.dart';
 
 void main() {
   Future<void> pumpCollapsed(WidgetTester tester, Activity activity) {
     return tester.pumpWidget(
       MaterialApp(
-        home: Material(child: Builder(builder: (context) => activity.collapsedBuilder(context, LifecycleState.collapsed))),
+        home: Material(
+          child: Builder(builder: (context) => activity.collapsedBuilder(context, LifecycleState.collapsed)),
+        ),
       ),
     );
   }
@@ -18,12 +22,24 @@ void main() {
   Future<void> pumpExpanded(WidgetTester tester, Activity activity) {
     return tester.pumpWidget(
       MaterialApp(
-        home: Material(child: Builder(builder: (context) => activity.expandedBuilder(context, LifecycleState.expanded))),
+        home: Material(
+          child: Builder(builder: (context) => activity.expandedBuilder(context, LifecycleState.expanded)),
+        ),
       ),
     );
   }
 
-  testWidgets('is shelf tier, fixed id — a new drop replaces in place rather than arriving as a second entry', (tester) async {
+  Finder byPainter(String name) =>
+      find.byWidgetPredicate((w) => w is CustomPaint && w.painter.runtimeType.toString() == name);
+
+  /// True while some part of the held card is mid-entrance (the arrival wraps
+  /// each part in an Opacity only until it has fully arrived).
+  bool arriving(WidgetTester tester, {IconData icon = Icons.insert_drive_file}) =>
+      find.ancestor(of: find.byIcon(icon), matching: find.byType(Opacity)).evaluate().isNotEmpty;
+
+  testWidgets('is shelf tier, fixed id — a new drop replaces in place rather than arriving as a second entry', (
+    tester,
+  ) async {
     const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
     final activity = buildShelfActivity(snapshot, onExitAnimationComplete: () {});
 
@@ -49,7 +65,9 @@ void main() {
     expect(find.byIcon(Icons.folder), findsOneWidget);
   });
 
-  testWidgets('collapsed view uses the text-snippet icon for held text, with the text itself as the display name', (tester) async {
+  testWidgets('collapsed view uses the text-snippet icon for held text, with the text itself as the display name', (
+    tester,
+  ) async {
     const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.text, displayName: 'a copied sentence');
     await pumpCollapsed(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
 
@@ -57,7 +75,9 @@ void main() {
     expect(find.byIcon(Icons.text_snippet), findsOneWidget);
   });
 
-  testWidgets('collapsed view shows a Finder-icon thumbnail instead of the generic glyph when one is available', (tester) async {
+  testWidgets('collapsed view shows a Finder-icon thumbnail instead of the generic glyph when one is available', (
+    tester,
+  ) async {
     final thumbnail = Uint8List.fromList(_onePixelPng);
     final snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'photo.png', thumbnailPng: thumbnail);
     await pumpCollapsed(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
@@ -66,8 +86,14 @@ void main() {
     expect(find.byIcon(Icons.insert_drive_file), findsNothing);
   });
 
-  testWidgets('expanded view shows type and size together, per the confirmed "type, size, etc." detail spec', (tester) async {
-    const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', sizeBytes: 2 * 1024 * 1024);
+  testWidgets('expanded view shows type and size together, per the confirmed "type, size, etc." detail spec', (
+    tester,
+  ) async {
+    const snapshot = ShelfSnapshot.holding(
+      kind: ShelfItemKind.file,
+      displayName: 'report.pdf',
+      sizeBytes: 2 * 1024 * 1024,
+    );
     await pumpExpanded(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
 
     expect(find.text('report.pdf'), findsOneWidget);
@@ -78,8 +104,220 @@ void main() {
     const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.text, displayName: 'a copied sentence');
     await pumpExpanded(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
 
-    expect(find.text('Text'), findsOneWidget);
-    expect(find.textContaining('·'), findsNothing);
+    expect(find.text('Text Snippet'), findsOneWidget);
+    expect(find.textContaining('MB'), findsNothing);
+  });
+
+  group('expanded card details', () {
+    Activity held(ShelfSnapshot s) => buildShelfActivity(s, onExitAnimationComplete: () {});
+
+    testWidgets('a file shows its type and size, a hint, and the Drag out chip', (tester) async {
+      await pumpExpanded(
+        tester,
+        held(
+          const ShelfSnapshot.holding(
+            kind: ShelfItemKind.file,
+            displayName: 'report.pdf',
+            sizeBytes: 2516582,
+            kindDescription: 'PDF Document',
+          ),
+        ),
+      );
+      expect(find.text('PDF Document · 2.4 MB'), findsOneWidget);
+      expect(find.text('Drag to copy or open'), findsOneWidget);
+      expect(find.text('Drag out'), findsOneWidget);
+    });
+
+    testWidgets('a folder shows its item count as the chip', (tester) async {
+      await pumpExpanded(
+        tester,
+        held(
+          const ShelfSnapshot.holding(
+            kind: ShelfItemKind.folder,
+            displayName: 'Assets',
+            sizeBytes: 48234496,
+            kindDescription: 'Folder',
+            itemCount: 14,
+          ),
+        ),
+      );
+      expect(find.text('Folder · 46.0 MB'), findsOneWidget);
+      expect(find.text('14 items'), findsOneWidget);
+    });
+
+    testWidgets('a folder with a single item says "1 item"', (tester) async {
+      const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.folder, displayName: 'Assets', itemCount: 1);
+      expect(shelfChipLabel(snapshot), '1 item');
+    });
+
+    testWidgets('a text snippet shows its word count, a paste hint and a Text chip', (tester) async {
+      await pumpExpanded(
+        tester,
+        held(const ShelfSnapshot.holding(kind: ShelfItemKind.text, displayName: 'Meeting notes', wordCount: 248)),
+      );
+      expect(find.text('Text Snippet · 248 words'), findsOneWidget);
+      expect(find.text('Drag to paste in any editor'), findsOneWidget);
+      expect(find.text('Text'), findsOneWidget);
+    });
+
+    testWidgets('one word is "1 word"', (tester) async {
+      const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.text, displayName: 'Hi', wordCount: 1);
+      expect(shelfDetailLine(snapshot), 'Text Snippet · 1 word');
+    });
+
+    testWidgets('while being dragged out the hint reads "Dragging out…" and the chip is hidden', (tester) async {
+      await pumpExpanded(
+        tester,
+        held(const ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true)),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Dragging out…'), findsOneWidget);
+      // The chip fades out (and stops taking the pointer) rather than vanishing.
+      expect(
+        find.ancestor(
+          of: find.text('Drag out'),
+          matching: find.byWidgetPredicate((w) => w is AnimatedOpacity && w.opacity == 0.0),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('copy progress', () {
+    Activity copying(ShelfSnapshot s) => buildShelfActivity(s, onExitAnimationComplete: () {});
+
+    test('copyFraction is null until the total is known, then copied / total', () {
+      expect(const ShelfSnapshot.copying('a').copyFraction, isNull);
+      expect(const ShelfSnapshot.copying('a', copiedBytes: 0, totalBytes: 0).copyFraction, isNull);
+      expect(const ShelfSnapshot.copying('a', copiedBytes: 50, totalBytes: 200).copyFraction, 0.25);
+      expect(const ShelfSnapshot.copying('a', copiedBytes: 300, totalBytes: 200).copyFraction, 1.0);
+    });
+
+    testWidgets('expanded shows "X of Y", a bar and a determinate ring once the total is known', (tester) async {
+      await pumpExpanded(
+        tester,
+        copying(const ShelfSnapshot.copying('big.zip', copiedBytes: 1258291, totalBytes: 2516582)),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Copying to Shelf · 1.2 MB of 2.4 MB'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(
+        tester.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator)).value,
+        closeTo(0.5, 0.01),
+      );
+    });
+
+    testWidgets('before the total is known the expanded card is indeterminate', (tester) async {
+      await pumpExpanded(tester, copying(const ShelfSnapshot.copying('big.zip')));
+      expect(find.text('Copying to Shelf'), findsOneWidget);
+      expect(tester.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator)).value, isNull);
+    });
+  });
+
+  testWidgets('expanded release-to-delete shows the explanation and a warning mark', (tester) async {
+    const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', pendingDelete: true);
+    await pumpExpanded(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
+    expect(find.text('Release to delete'), findsOneWidget);
+    expect(find.text('Drop item here to remove from Shelf'), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+  });
+
+  group('outlines are inset evenly on all four sides', () {
+    Future<void> pumpPill(WidgetTester tester, ShelfSnapshot snapshot, {required bool expanded}) {
+      final size = expanded ? const Size(360, 136) : const Size(253, 41);
+      return tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Center(
+              child: SizedBox(
+                width: size.width,
+                height: size.height,
+                child: Builder(
+                  builder: (context) {
+                    final activity = buildShelfActivity(snapshot, onExitAnimationComplete: () {});
+                    return expanded
+                        ? activity.expandedBuilder(context, LifecycleState.expanded)
+                        : activity.collapsedBuilder(context, LifecycleState.collapsed);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final expanded in [false, true]) {
+      testWidgets('release-to-delete, ${expanded ? 'expanded' : 'collapsed'}: same gap left, right, top and bottom', (
+        tester,
+      ) async {
+        const snapshot = ShelfSnapshot.holding(
+          kind: ShelfItemKind.file,
+          displayName: 'report.pdf',
+          pendingDelete: true,
+          isDragging: true,
+        );
+        await pumpPill(tester, snapshot, expanded: expanded);
+        await tester.pump(const Duration(seconds: 1));
+
+        final pill = tester.getRect(find.byType(SizedBox).first);
+        final redOutline = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_RedOutline');
+        final outline = tester.getRect(find.descendant(of: redOutline, matching: find.byType(DecoratedBox)).first);
+        expect(outline.left - pill.left, closeTo(3, 0.01));
+        expect(outline.top - pill.top, closeTo(3, 0.01));
+        expect(pill.right - outline.right, closeTo(3, 0.01));
+        expect(pill.bottom - outline.bottom, closeTo(3, 0.01));
+      });
+
+      testWidgets(
+        'dragging out, ${expanded ? 'expanded' : 'collapsed'}: the dashed outline is not shrunk by the mid-drag scale',
+        (tester) async {
+          const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true);
+          await pumpPill(tester, snapshot, expanded: expanded);
+          await tester.pump(const Duration(seconds: 1));
+
+          final painter = byPainter('_DashedRRectPainter');
+          expect(painter, findsOneWidget);
+          expect(find.ancestor(of: painter, matching: find.byType(AnimatedScale)), findsNothing);
+          final pill = tester.getRect(find.byType(SizedBox).first);
+          expect(tester.getRect(painter), pill);
+        },
+      );
+    }
+
+    testWidgets('starting a drag does not replay the arrival animation', (tester) async {
+      const held = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
+      const dragging = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true);
+      await pumpPill(tester, held, expanded: false);
+      await tester.pump(const Duration(seconds: 1));
+      await pumpPill(tester, dragging, expanded: false);
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(arriving(tester), isFalse, reason: 'the item is already there; only its state changed');
+    });
+  });
+
+  testWidgets('a dragged-out collapsed pill draws a dashed outline', (tester) async {
+    const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: SizedBox(
+            width: 253,
+            height: 41,
+            child: Builder(
+              builder: (context) => buildShelfActivity(
+                snapshot,
+                onExitAnimationComplete: () {},
+              ).collapsedBuilder(context, LifecycleState.collapsed),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(byPainter('_DashedRRectPainter'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a copying snapshot shows the in-progress state, not the held-item preview', (tester) async {
@@ -90,35 +328,41 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
-  testWidgets('a pendingDelete snapshot shows the bin icon and delete text instead of the held-item preview', (tester) async {
+  testWidgets('a pendingDelete snapshot shows the bin icon and delete text instead of the held-item preview', (
+    tester,
+  ) async {
     const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', pendingDelete: true);
     await pumpCollapsed(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
 
-    expect(find.byIcon(Icons.delete), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(byPainter('_BinPainter'), findsOneWidget);
     expect(find.text('Release to delete'), findsOneWidget);
-    expect(find.text('report.pdf'), findsNothing);
+    // The held item is still laid out underneath, but faded all the way out.
+    expect(
+      find.ancestor(
+        of: find.text('report.pdf'),
+        matching: find.byWidgetPredicate((w) => w is AnimatedOpacity && w.opacity == 0.0),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('pendingDelete also replaces the expanded view content, not just the collapsed pill', (tester) async {
     const snapshot = ShelfSnapshot.holding(kind: ShelfItemKind.folder, displayName: 'Screenshots', pendingDelete: true);
     await pumpExpanded(tester, buildShelfActivity(snapshot, onExitAnimationComplete: () {}));
 
-    expect(find.byIcon(Icons.delete), findsOneWidget);
-    expect(find.text('Screenshots'), findsNothing);
-  });
+    await tester.pump(const Duration(milliseconds: 400));
 
-  // Matrix4.getMaxScaleOnAxis() is unreliable at exactly 0.0 scale — it
-  // reports 1.0 for a genuinely zero-scaled matrix (confirmed directly:
-  // Transform.scale(scale: 0.0).transform.getMaxScaleOnAxis() == 1.0, even
-  // though the matrix's own raw storage is provably all-zero on that
-  // axis), which is a real quirk of that method for a degenerate matrix,
-  // not anything wrong with the widget under test. Reading storage[0]
-  // directly (the X-axis scale term) sidesteps that entirely and reflects
-  // the actual value CurvedAnimation/Transform.scale were built with.
-  double xScale(WidgetTester tester) {
-    final transform = tester.widget<Transform>(find.byKey(const ValueKey('shelf-arrival-scale')));
-    return transform.transform.storage[0];
-  }
+    expect(byPainter('_BinPainter'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('Screenshots'),
+        matching: find.byWidgetPredicate((w) => w is AnimatedOpacity && w.opacity == 0.0),
+      ),
+      findsOneWidget,
+    );
+  });
 
   group('animations', () {
     testWidgets('a fresh arrival starts the scale-and-settle entrance at less than full scale', (tester) async {
@@ -127,7 +371,7 @@ void main() {
 
       // Not yet pumped forward in time — the very first frame, right as
       // the AnimationController starts from 0.
-      expect(xScale(tester), lessThan(1.0));
+      expect(arriving(tester), isTrue);
     });
 
     testWidgets('the arrival entrance settles to full scale once its duration elapses', (tester) async {
@@ -136,7 +380,7 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(xScale(tester), closeTo(1.0, 0.01));
+      expect(arriving(tester), isFalse);
     });
 
     testWidgets('re-registering the exact same held item does not replay the arrival entrance', (tester) async {
@@ -150,10 +394,12 @@ void main() {
       const sameSnapshot = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
       await pumpCollapsed(tester, buildShelfActivity(sameSnapshot, onExitAnimationComplete: () {}));
 
-      expect(xScale(tester), closeTo(1.0, 0.01), reason: 'should still read as fully settled, not restarted');
+      expect(arriving(tester), isFalse, reason: 'should still read as fully settled, not restarted');
     });
 
-    testWidgets('a genuinely different held item replacing the current one replays the arrival entrance', (tester) async {
+    testWidgets('a genuinely different held item replacing the current one replays the arrival entrance', (
+      tester,
+    ) async {
       const first = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
       await pumpCollapsed(tester, buildShelfActivity(first, onExitAnimationComplete: () {}));
       await tester.pump(const Duration(milliseconds: 500));
@@ -161,10 +407,12 @@ void main() {
       const second = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'other.pdf');
       await pumpCollapsed(tester, buildShelfActivity(second, onExitAnimationComplete: () {}));
 
-      expect(xScale(tester), lessThan(1.0), reason: 'a different item arriving should restart the entrance from 0');
+      expect(arriving(tester), isTrue, reason: 'a different item arriving should restart the entrance from 0');
     });
 
-    testWidgets('a successful drag-out plays the exit animation and calls onExitAnimationComplete once it finishes', (tester) async {
+    testWidgets('a successful drag-out plays the exit animation and calls onExitAnimationComplete once it finishes', (
+      tester,
+    ) async {
       const held = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
       var completed = false;
       await pumpCollapsed(tester, buildShelfActivity(held, onExitAnimationComplete: () => completed = true));
@@ -187,7 +435,7 @@ void main() {
       await pumpCollapsed(tester, buildShelfActivity(empty, onExitAnimationComplete: () {}));
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.byType(CheckPop), findsOneWidget);
     });
 
     testWidgets('a delete shows no checkmark, unlike a successful drag-out', (tester) async {
@@ -200,10 +448,14 @@ void main() {
       await pumpCollapsed(tester, buildShelfActivity(empty, onExitAnimationComplete: () => completed = true));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.byIcon(Icons.check), findsNothing);
+      expect(find.byType(CheckPop), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 300));
-      expect(completed, isTrue, reason: 'the delete exit is shorter than the drag-out one, should already be done by 400ms total');
+      expect(
+        completed,
+        isTrue,
+        reason: 'the delete exit is shorter than the drag-out one, should already be done by 400ms total',
+      );
     });
 
     testWidgets('the collapsed pill dims and shrinks slightly while a drag-out is in flight', (tester) async {
@@ -234,6 +486,148 @@ void main() {
       expect(opacityWidget.opacity, 1.0);
       final scaleWidget = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
       expect(scaleWidget.scale, 1.0);
+    });
+  });
+
+  group('motion', () {
+    Activity shelf(ShelfSnapshot s) => buildShelfActivity(s, onExitAnimationComplete: () {});
+
+    double lidOpen(WidgetTester tester) {
+      final painter = tester.widget<CustomPaint>(byPainter('_BinPainter')).painter!;
+      // ignore: avoid_dynamic_calls
+      return (painter as dynamic).lidOpen as double;
+    }
+
+    testWidgets('the bin lid lifts once the delete card is in, and closes again if the drag moves away', (
+      tester,
+    ) async {
+      const dragging = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true);
+      const pending = ShelfSnapshot.holding(
+        kind: ShelfItemKind.file,
+        displayName: 'report.pdf',
+        isDragging: true,
+        pendingDelete: true,
+      );
+      await pumpCollapsed(tester, shelf(dragging));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await pumpCollapsed(tester, shelf(pending));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(lidOpen(tester), lessThan(0.2), reason: 'the lid has barely started');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(lidOpen(tester), closeTo(1.0, 0.001));
+
+      await pumpCollapsed(tester, shelf(dragging));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(byPainter('_BinPainter'), findsNothing);
+    });
+
+    testWidgets('the dashed outline glides one dash-and-gap on entry, then sits still', (tester) async {
+      const held = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
+      const dragging = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', isDragging: true);
+      await pumpCollapsed(tester, shelf(held));
+      await tester.pump(const Duration(milliseconds: 500));
+      await pumpCollapsed(tester, shelf(dragging));
+      await tester.pump(const Duration(milliseconds: 60));
+
+      double phase() =>
+          ((tester.widget<CustomPaint>(byPainter('_DashedRRectPainter')).painter!) as dynamic).phase as double;
+      expect(phase(), greaterThan(0.0));
+      expect(phase(), lessThanOrEqualTo(9.0));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(phase(), 0.0);
+      // Nothing keeps ticking once it has settled.
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('pressing the payload nudges it to 98% and releasing restores it', (tester) async {
+      const held = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
+      await pumpCollapsed(tester, shelf(held));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final gesture = await tester.startGesture(tester.getCenter(find.text('report.pdf')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 0.98);
+
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1.0);
+    });
+
+    testWidgets('the corner chip brightens under the pointer', (tester) async {
+      const held = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf');
+      await pumpExpanded(tester, shelf(held));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      Color? fill() {
+        final box = tester.widget<AnimatedContainer>(
+          find.ancestor(of: find.text('Drag out'), matching: find.byType(AnimatedContainer)),
+        );
+        return (box.decoration as BoxDecoration).color;
+      }
+
+      final before = fill()!.a;
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.text('Drag out')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fill()!.a, greaterThan(before));
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fill()!.a, before);
+    });
+
+    testWidgets('replacing one item with another slides the old one away, then clears it', (tester) async {
+      const first = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'first.pdf');
+      const second = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'second.pdf');
+      await pumpCollapsed(tester, shelf(first));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await pumpCollapsed(tester, shelf(second));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.text('first.pdf'), findsOneWidget, reason: 'the old item is still on its way out');
+      expect(find.text('second.pdf'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('first.pdf'), findsNothing);
+      expect(find.text('second.pdf'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a finished copy shrinks away as the real item takes its place', (tester) async {
+      const copying = ShelfSnapshot.copying('big.zip', copiedBytes: 900, totalBytes: 1000);
+      const done = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'big.zip', sizeBytes: 1000);
+      await pumpCollapsed(tester, shelf(copying));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await pumpCollapsed(tester, shelf(done));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.textContaining('Copying big.zip'), findsOneWidget, reason: 'the ring card is still shrinking away');
+      expect(find.text('big.zip'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.textContaining('Copying big.zip'), findsNothing);
+      expect(find.text('big.zip'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a delete from the red card snaps the lid shut and finishes within the delete duration', (
+      tester,
+    ) async {
+      const pending = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'report.pdf', pendingDelete: true);
+      var completed = false;
+      await pumpCollapsed(tester, buildShelfActivity(pending, onExitAnimationComplete: () => completed = true));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(lidOpen(tester), closeTo(1.0, 0.001));
+
+      const empty = ShelfSnapshot.empty(reason: ShelfEmptyReason.deleted);
+      await pumpCollapsed(tester, buildShelfActivity(empty, onExitAnimationComplete: () => completed = true));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(lidOpen(tester), closeTo(0.0, 0.001), reason: 'the lid is shut within the first 90ms');
+      expect(completed, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(completed, isTrue);
     });
   });
 }
