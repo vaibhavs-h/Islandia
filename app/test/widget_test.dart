@@ -13,7 +13,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(_batteryChannel, null);
   });
 
-  testWidgets('Island shell boots and shows the collapsed pill (battery, since nothing is playing)', (
+  testWidgets('Island shell boots and shows the collapsed pill (the dashboard, since nothing is playing)', (
     WidgetTester tester,
   ) async {
     _mockChannels();
@@ -31,9 +31,9 @@ void main() {
     await tester.pumpWidget(const IslandiaApp());
     await _pumpPastBootstrap(tester);
 
-    expect(find.bySemanticsLabel(RegExp('Battery, 100 percent, Charged')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Battery 100 percent, Charged')), findsOneWidget);
     expect(
-      tester.getSemantics(find.bySemanticsLabel(RegExp('Battery, 100 percent, Charged'))),
+      tester.getSemantics(find.bySemanticsLabel(RegExp('Battery 100 percent, Charged'))),
       // isFocusable/focus: the shell now takes keyboard focus once expanded
       // (space toggles play/pause, media keys work) — see IslandShell's
       // Focus widget.
@@ -57,7 +57,7 @@ void main() {
     // shell's own state. The pill itself keeps the same semantics label
     // (the battery reading) whether expanded or not, so it's always
     // findable this same way; only its hint property changes.
-    final pill = find.bySemanticsLabel(RegExp('Battery, 100 percent, Charged'));
+    final pill = find.bySemanticsLabel(RegExp('Battery 100 percent, Charged'));
     bool isExpanded() => tester.getSemantics(pill).hint != 'Double tap to expand';
 
     await tester.pumpWidget(const IslandiaApp());

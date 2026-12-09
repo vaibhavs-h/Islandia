@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../engine/activity.dart';
 import '../engine/activity_stack.dart';
 import '../providers/audio_route_provider.dart';
-import '../providers/battery_activity.dart';
 import '../providers/battery_provider.dart';
 import '../providers/bluetooth_battery_activity.dart';
 import '../providers/bluetooth_battery_provider.dart';
@@ -17,15 +16,14 @@ import '../providers/calamity_alert_provider.dart';
 import '../providers/camera_activity_activity.dart';
 import '../providers/camera_activity_provider.dart';
 import '../providers/clock_alarm_activity.dart';
-import '../providers/download_activity.dart';
-import '../providers/download_presentation.dart';
 import '../providers/download_provider.dart';
 import '../providers/clock_awareness_activity.dart';
 import '../providers/clock_awareness_provider.dart';
+import '../providers/dashboard_tasks.dart';
+import '../providers/dashboard_activity.dart';
 import '../providers/ringing_card.dart';
 import '../providers/microphone_activity_activity.dart';
 import '../providers/microphone_activity_provider.dart';
-import '../providers/now_playing_activity.dart';
 import '../providers/now_playing_provider.dart';
 import '../providers/now_playing_visibility_gate.dart';
 import '../providers/screen_capture_activity.dart';
@@ -104,7 +102,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   final FocusNode _focusNode = FocusNode(debugLabel: 'IslandShell');
   late final NowPlayingVisibilityGate _nowPlayingVisibility = NowPlayingVisibilityGate(
     hideAfterPaused: const Duration(seconds: 15),
-    onHide: _refreshClockTierActivity,
+    onHide: _refreshDashboardTasks,
   );
 
   // The native window resize follows an ease-out curve — fast growth early,
@@ -160,6 +158,20 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     vsync: this,
   );
 
+  /// Everything the resting dashboard shows. Each provider updates its own
+  /// part and re-registers the one 'dashboard' activity (same id, so it
+  /// replaces itself in place).
+  DashboardData _dashboardData = const DashboardData();
+
+  void _updateDashboard(DashboardData Function(DashboardData current) change) {
+    _dashboardData = change(_dashboardData);
+    if (_dashboardData.isEmpty) {
+      _stack.remove('dashboard');
+    } else {
+      _stack.register(buildDashboardActivity(_dashboardData));
+    }
+  }
+
   NotchGeometry? _screen;
   LifecycleState _state = LifecycleState.collapsed;
   Timer? _autoCollapseTimer;
@@ -178,19 +190,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   StreamSubscription<bool>? _cameraActivitySubscription;
   StreamSubscription<bool>? _screenCaptureActivitySubscription;
   StreamSubscription<ClockAwarenessSnapshot>? _clockAwarenessSubscription;
-  /// Null until the first snapshot arrives — needed alongside
-  /// [_lastClockAwarenessView] because the Now-Playing-triggered half of
-  /// _refreshClockTierActivity has to re-run the Stopwatch/Timer/Now-Playing
-  /// decision without a fresh ClockAwarenessSnapshot of its own to hand in
-  /// (Now Playing updates arrive on a completely separate stream — see
-  /// _refreshClockTierActivity's own doc comment).
+  /// Null until the first snapshot arrives — lets the dashboard tasks be
+  /// rebuilt from the latest Clock reading when something else (a Now
+  /// Playing update, say) changes, without a fresh ClockAwarenessSnapshot of
+  /// its own to hand in.
   ClockAwarenessSnapshot? _lastClockAwarenessSnapshot;
-  /// Null until the first snapshot decides it — see
-  /// _refreshClockTierActivity for why this (not just the id string
-  /// alone) is what decides whether a fresh registration counts as a real
-  /// view change.
-  ClockAwarenessView? _lastClockAwarenessView;
-  int _clockAwarenessViewGeneration = 0;
   /// Null until the first snapshot arrives — same guard shape as
   /// [_lastBluetoothDeviceNames]: the very first snapshot is Clock's own
   /// already-existing alarms, not a batch that all "just got created."
@@ -199,58 +203,34 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// them; the previous one does).
   Map<String, ClockAlarm>? _lastAlarmsById;
 
-  /// Set the instant the island's own Pause button is tapped (see
-  /// buildClockAwarenessActivity's onTimerPauseRequested), cleared on
-  /// Resume, on Cancel, and unconditionally in _collapse() — i.e., it
-  /// lives exactly as long as "the user paused a timer via this button and
-  /// hasn't collapsed the view since." This is deliberately *not* a data
-  /// override — an earlier version remembered the paused timer's own
-  /// frozen state and spliced it back into every snapshot, which
-  /// (confirmed live, three separate real bugs from one test sequence)
-  /// could fight the app's own real stopwatch/timer priority rules and,
-  /// worst of all, had no path to ever clear itself while the view stayed
-  /// continuously expanded — it got permanently stuck, immune even to a
-  /// real Cancel from Clock itself, surviving until a full app restart.
-  ///
-  /// A second version tried a short, fixed 2-second expiry instead of
-  /// tying this to the expand/collapse lifecycle — also wrong, confirmed
-  /// live by screen recording: explicitly requested behavior is that
-  /// pausing a timer holds *that timer's own view* on screen for as long
-  /// as the expanded card stays open, not merely for a couple of seconds
-  /// before a stopwatch is allowed to reclaim the slot on its own real
-  /// merits. _refreshClockTierActivity uses this flag to override *what
-  /// view shows* while it's true (see its own doc comment) — not just
-  /// whether the widget's own last frame survives, which is
-  /// _TimerExpanded's own separate, local concern (see its doc comment).
-  bool _timerHeldByPause = false;
+  // ── Ongoing tasks the dashboard shows alongside the normal stats ─────────
+  /// When the shell first saw each task — breaks ties so the most recently
+  /// started one ranks first.
+  final Map<String, DateTime> _taskFirstSeen = {};
+
+  /// Timers the island's own Pause button paused. Clock stops listing a
+  /// paused timer as running, so the tile is kept from this frozen copy until
+  /// Clock lists it again (resumed), it is cancelled, or the card collapses.
+  final Map<String, _PausedTimer> _pausedTimers = {};
+
+  /// Finished transfers held for a few seconds with their Show in Finder
+  /// button; each folds away on its own timer.
+  final List<DownloadDoneTask> _doneDownloads = [];
+  final Map<String, Timer> _doneTimers = {};
+
+  /// When each finished tile's hold is due to end, so hovering it can pause the
+  /// countdown and leaving it can resume with what was left.
+  final Map<String, DateTime> _doneDeadlines = {};
+  final Map<String, Duration> _doneRemainingWhileHovered = {};
+  int _doneCounter = 0;
+  static const Duration _downloadDoneHold = Duration(seconds: 5);
   StreamSubscription<WiFiConnectionEvent>? _wifiConnectionSubscription;
   StreamSubscription<WeatherSnapshot>? _weatherSubscription;
   StreamSubscription<CalamityAlert>? _calamityAlertSubscription;
   StreamSubscription<ShelfSnapshot>? _shelfSubscription;
   StreamSubscription<DownloadEvent>? _downloadSubscription;
 
-  /// How long the in-progress download card shows while Now Playing is
-  /// active, before stepping aside for it (the download itself carries on).
-  static const Duration _downloadPresentationWindow = Duration(seconds: 5);
-
   List<DownloadTransfer> _downloadTransfers = const [];
-  Set<String> _knownDownloadIds = {};
-
-  /// See decideDownloadPresentation — the card already had its window
-  /// while music was active and stays hidden until a new transfer starts
-  /// or music stops.
-  bool _downloadSuppressed = false;
-  Timer? _downloadPresentationTimer;
-
-  /// Mirrors the Now Playing visibility the clock-tier resolver last
-  /// computed, so the download card knows whether to show briefly or stay.
-  bool _nowPlayingActiveForDownloads = false;
-
-  /// The completed card currently (or most recently) on screen — kept so
-  /// an interaction can re-register the same object to restart its 5s
-  /// clock (re-registering an id replaces it in place and restarts the
-  /// stack's timer).
-  Activity? _latestDownloadComplete;
 
   /// USGS/GDACS keep an event in their own feed for a while (e.g. an
   /// earthquake stays in USGS's "past day" feed for 24h), so native
@@ -350,7 +330,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _calamityAlertSubscription?.cancel();
     _shelfSubscription?.cancel();
     _downloadSubscription?.cancel();
-    _downloadPresentationTimer?.cancel();
+    for (final t in _doneTimers.values) {
+      t.cancel();
+    }
     super.dispose();
   }
 
@@ -365,29 +347,25 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // fake-demo-vs-Battery race was.
     _nowPlayingSubscription = NowPlayingProvider.updates.listen((snapshot) {
       _lastNowPlaying = snapshot;
-      _refreshClockTierActivity();
+      _refreshDashboardTasks();
     });
     // A second, independent provider (CoreAudio) — only relevant to
     // re-render Now Playing's "via AirPods Pro" line, never gates whether
     // Now Playing itself is registered.
     _audioRouteSubscription = AudioRouteProvider.updates.listen((route) {
       _lastAudioRoute = route;
-      _refreshClockTierActivity();
+      _refreshDashboardTasks();
     });
 
     _batterySubscription = BatteryProvider.updates.listen(
-      (snapshot) => _stack.register(buildBatteryActivity(snapshot)),
+      (snapshot) => _updateDashboard((d) => d.copyWith(battery: snapshot)),
     );
 
     // Only the standard GATT Battery Service — an empty list (nothing
     // connected reports battery this way) is real and common, not an error;
     // same null/empty-means-absent gating as Now Playing above.
     _bluetoothBatterySubscription = BluetoothBatteryProvider.updates.listen((devices) {
-      if (devices.isEmpty) {
-        _stack.remove('bluetooth-battery');
-      } else {
-        _stack.register(buildBluetoothBatteryActivity(devices));
-      }
+      _updateDashboard((d) => d.copyWith(bluetooth: sortedByBatteryAscending(devices)));
       _detectBluetoothConnectionChanges(devices);
     });
 
@@ -417,20 +395,24 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       _lastClockAwarenessSnapshot = snapshot;
       _refreshRingingTimerActivity(snapshot);
       _detectAlarmChanges(snapshot.alarms);
-      _refreshClockTierActivity();
+      final nextAlarm = nextAlarmFrom(snapshot.alarms, DateTime.now());
+      _updateDashboard((d) => d.copyWith(nextAlarm: nextAlarm, clearNextAlarm: nextAlarm == null));
+      _refreshDashboardTasks();
     });
 
     // Same discrete-event shape as BluetoothClassicProvider above — native
     // already hands over distinct join/leave events, nothing to diff here.
     _wifiConnectionSubscription = WiFiConnectionProvider.updates.listen((event) {
-      // The network that was already joined when monitoring began is the
-      // starting state, not a join: no banner for it.
+      // A leave followed by a join is two events; the later one wins. A
+      // network that was left with nothing joined after it reads as "No Wi-Fi".
+      _updateDashboard((d) => d.copyWith(wifi: DashboardWiFi(name: event.name, connected: event.connected)));
+      // The state that already held at launch updates the dashboard quietly.
       if (event.isBaseline) return;
       _stack.register(buildWiFiConnectionActivity(networkName: event.name, connected: event.connected));
     });
 
     _weatherSubscription = WeatherProvider.updates.listen((snapshot) {
-      _stack.register(buildWeatherActivity(snapshot));
+      _updateDashboard((d) => d.copyWith(weather: snapshot));
       final wasSevere = _lastWeatherWasSevere;
       _lastWeatherWasSevere = snapshot.isSevere;
       // Only the transition into severe fires the P2 alert — see
@@ -446,23 +428,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _downloadSubscription = DownloadProvider.updates.listen((event) {
       switch (event) {
         case DownloadsActive(:final transfers):
-          final ids = transfers.map((t) => t.id).toSet();
-          final hasNewTransfer = ids.any((id) => !_knownDownloadIds.contains(id));
-          _knownDownloadIds = ids;
           _downloadTransfers = transfers;
-          _refreshDownloadActivity(hasNewTransfer: hasNewTransfer);
+          _refreshDashboardTasks();
         case DownloadFinished(:final name, :final operation, :final completed, :final path, :final sizeBytes, :final kind):
           if (completed) {
-            final activity = buildDownloadCompleteActivity(
-              name: name,
-              operation: operation,
-              path: path,
-              sizeBytes: sizeBytes,
-              kind: kind,
-              onControlPressed: _touchDownloadCards,
-            );
-            _latestDownloadComplete = activity;
-            _stack.register(activity);
+            _addDoneDownload(name: name, operation: operation, path: path, sizeBytes: sizeBytes, kind: kind);
           }
       }
     });
@@ -476,7 +446,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Native already hands over one complete reading per state change (see
     // ShelfSnapshot's own doc comment) — nothing to diff, just register or
     // remove on every tick. `shelf` tier always wins outright, so there's
-    // no priority contest to referee the way _refreshClockTierActivity
+    // no priority contest to referee the way _refreshDashboardTasks
     // has to for the shared clock slot.
     //
     // An empty snapshot with a real ShelfEmptyReason (a successful
@@ -643,7 +613,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// Split out from the old _refreshClockAwarenessActivity specifically so
   /// a ringing timer registers at `ringingEvent` tier (see
   /// buildTimerRingingActivity's own doc comment for why) instead of being
-  /// just another candidate in [_refreshClockTierActivity]'s
+  /// just another candidate in [_refreshDashboardTasks]'s
   /// Stopwatch/Timer/Now-Playing contest at the ordinary `clock` tier — a
   /// ringing timer should preempt an Alert or Now Playing outright, not win
   /// a popularity contest against them.
@@ -683,180 +653,157 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     return null;
   }
 
-  /// Decides which ONE of {Stopwatch, Timer, Now Playing} — if any — holds
-  /// the shared `clock` tier slot right now, per the exact algorithm
-  /// confirmed with the user:
-  ///
-  /// - A **running stopwatch** wins outright UNLESS a running timer has
-  ///   ≤10s left ([timerPreemptWindow] in clock_awareness_activity.dart),
-  ///   in which case the timer preempts it. Now Playing is irrelevant in
-  ///   this branch even if it's actively playing — confirmed explicitly:
-  ///   "Now Playing is irrelevant whenever stopwatch is running."
-  /// - With **no stopwatch running**: a running timer with ≤1 minute left
-  ///   ([timerVsNowPlayingPreemptWindow]) wins outright; otherwise Now
-  ///   Playing wins if it's currently visible (see
-  ///   [NowPlayingVisibilityGate] — playing, or paused within its own
-  ///   hide-after grace period); otherwise an idle (>1min) running timer
-  ///   still wins by default, since nothing else is contesting the slot;
-  ///   otherwise nothing registers here at all and Dashboard shows through.
-  ///
-  /// A genuinely *ringing* timer never reaches this function — see
-  /// [_refreshRingingTimerActivity] above, called separately at
-  /// `ringingEvent` tier before this one ever runs.
-  ///
-  /// Called from three independent listeners (Now Playing's own snapshot
-  /// stream, the CoreAudio route stream, and the Clock-awareness stream) —
-  /// any one of the three inputs changing can flip who wins the slot, so
-  /// all three re-run the full decision rather than each patching their own
-  /// corner of it.
-  void _refreshClockTierActivity() {
+  /// Rebuilds the dashboard's task list from every provider's latest value and
+  /// pushes it. The dashboard shows them all at once; it ranks them (see
+  /// [sortTasks]) rather than letting one replace the others.
+  void _refreshDashboardTasks() {
+    final snapshot = _lastClockAwarenessSnapshot;
+    final live = snapshot?.timers ?? const <ClockRunningTimer>[];
+    // Back in Clock's running list means it's running again: no longer held.
+    _pausedTimers.removeWhere((id, _) => live.any((t) => t.id == id));
+
+    DateTime seen(String id) => _taskFirstSeen.putIfAbsent(id, DateTime.now);
+    final tasks = <DashboardTask>[];
+
     final nowPlaying = _lastNowPlaying;
     _nowPlayingVisibility.update(isPlaying: nowPlaying?.isPlaying ?? false);
-    final nowPlayingVisible = nowPlaying != null && !_nowPlayingVisibility.isHidden;
-    final nowPlayingActivityChanged = _nowPlayingActiveForDownloads != nowPlayingVisible;
-    _nowPlayingActiveForDownloads = nowPlayingVisible;
-
-    final snapshot = _lastClockAwarenessSnapshot;
-    final hasStopwatch = snapshot?.stopwatch != null;
-    final soonest = snapshot?.soonest;
-
-    // A timer held by pause overrides the *view itself* — not just its
-    // widget's own rendering — against whatever the algorithm below would
-    // otherwise decide, including a real, different view winning on its
-    // own merits (a stopwatch legitimately becoming preferred once the
-    // paused timer drops out of its preempt window). Confirmed live twice
-    // (screen recordings caught both): an earlier version only intercepted
-    // the case where there was *nothing* else left to show at all — a
-    // stopwatch still running alongside the paused timer sailed right past
-    // that check, since "show the stopwatch instead" is a real, non-null
-    // decision, not the null-transition case that check was actually
-    // guarding. A second version fixed that but used a short fixed expiry
-    // instead of tying the hold to the expand/collapse lifecycle — also
-    // confirmed wrong: explicitly requested behavior is that pausing a
-    // timer holds its own view for as long as the expanded card stays
-    // open, full stop, not merely for a couple of seconds before a
-    // stopwatch (or Now Playing) can reclaim the slot.
-    final winner = _timerHeldByPause && soonest != null
-        ? ClockTierWinner.timer
-        : resolveClockTierWinner(
-            hasStopwatch: hasStopwatch,
-            timerRemaining: soonest?.remaining,
-            nowPlayingVisible: nowPlayingVisible,
-          );
-
-    switch (winner) {
-      case ClockTierWinner.stopwatch:
-      case ClockTierWinner.timer:
-        final view = winner == ClockTierWinner.timer ? ClockAwarenessView.timer : ClockAwarenessView.stopwatch;
-        if (view != _lastClockAwarenessView) {
-          _clockAwarenessViewGeneration++;
-        }
-        _lastClockAwarenessView = view;
-        _stack.remove('now-playing');
-        _stack.register(
-          buildClockAwarenessActivity(
-            snapshot!,
-            view,
-            generation: _clockAwarenessViewGeneration,
-            onTimerPauseRequested: _onTimerPauseRequested,
-            onTimerCancelRequested: _onTimerHoldReleased,
-            onTimerResumeRequested: _onTimerHoldReleased,
-          ),
-        );
-      case ClockTierWinner.nowPlaying:
-        _lastClockAwarenessView = null;
-        _stack.remove('clock-awareness-$_clockAwarenessViewGeneration');
-        _stack.register(buildNowPlayingActivity(
-          nowPlaying!,
-          audioRoute: _lastAudioRoute,
-          onControlPressed: _startAutoCollapseTimer,
-        ));
-      case ClockTierWinner.none:
-        _lastClockAwarenessView = null;
-        _stack.remove('clock-awareness-$_clockAwarenessViewGeneration');
-        _stack.remove('now-playing');
+    if (nowPlaying != null && !_nowPlayingVisibility.isHidden) {
+      tasks.add(NowPlayingTask(startedAt: seen('now-playing'), snapshot: nowPlaying, route: _lastAudioRoute));
     }
-    // Whether music is active decides how the download card behaves (brief
-    // vs. persistent), so re-decide whenever that flips.
-    if (nowPlayingActivityChanged) _refreshDownloadActivity();
+    for (final timer in live) {
+      tasks.add(TimerTask(startedAt: seen('timer:${timer.id}'), timer: timer));
+    }
+    for (final entry in _pausedTimers.entries) {
+      tasks.add(
+        TimerTask(startedAt: seen('timer:${entry.key}'), timer: entry.value.timer, paused: !entry.value.resuming),
+      );
+    }
+    final stopwatch = snapshot?.stopwatch;
+    if (stopwatch != null) tasks.add(StopwatchTask(startedAt: seen('stopwatch'), stopwatch: stopwatch));
+    for (final transfer in _downloadTransfers) {
+      tasks.add(DownloadTask(startedAt: seen('download:${transfer.id}'), transfer: transfer));
+    }
+    tasks.addAll(_doneDownloads);
+
+    final ids = {for (final t in tasks) t.id};
+    _taskFirstSeen.removeWhere((id, _) => !ids.contains(id));
+    _updateDashboard((d) => d.copyWith(tasks: tasks, actions: _dashboardActions));
   }
 
-  /// Applies decideDownloadPresentation: with music active the progress
-  /// card shows for [_downloadPresentationWindow] when a transfer starts,
-  /// then steps aside for Now Playing; without music it stays until the
-  /// transfer ends.
-  void _refreshDownloadActivity({bool hasNewTransfer = false}) {
-    final decision = decideDownloadPresentation(
-      hasTransfers: _downloadTransfers.isNotEmpty,
-      nowPlayingActive: _nowPlayingActiveForDownloads,
-      hasNewTransfer: hasNewTransfer,
-      suppressed: _downloadSuppressed,
-      timerRunning: _downloadPresentationTimer != null,
+  late final DashboardActions _dashboardActions = DashboardActions(
+    onInteraction: _startAutoCollapseTimer,
+    onTimerPause: _pauseTimer,
+    onTimerResume: _resumeTimer,
+    onTimerCancel: _cancelTimer,
+    onDownloadDoneHover: _hoverDone,
+    onDownloadDoneDismiss: _dismissDone,
+  );
+
+  void _pauseTimer(TimerTask task) {
+    final t = task.timer;
+    // A genuine freeze: capture the remaining time as a plain value (no
+    // `asOf`) so the countdown and bar hold still instead of extrapolating.
+    _pausedTimers[t.id] = _PausedTimer(
+      ClockRunningTimer(id: t.id, remaining: t.currentRemaining(), title: t.title, duration: t.duration),
     );
-    _downloadSuppressed = decision.suppressed;
-    if (decision.cancelTimer) {
-      _downloadPresentationTimer?.cancel();
-      _downloadPresentationTimer = null;
-    }
-    if (decision.show) {
-      _stack.register(buildDownloadActivity(_downloadTransfers, onControlPressed: _touchDownloadCards));
-    } else {
-      _stack.remove('downloads');
-    }
-    if (decision.restartTimer) _restartDownloadPresentationTimer();
-  }
-
-  void _restartDownloadPresentationTimer() {
-    _downloadPresentationTimer?.cancel();
-    _downloadPresentationTimer = Timer(_downloadPresentationWindow, () {
-      _downloadPresentationTimer = null;
-      // Deliberately ignores the cursor: the window is a plain 5s from the
-      // last open/press, whether or not the pointer is resting on the card.
-      _downloadSuppressed = true;
-      _stack.remove('downloads');
-    });
-  }
-
-  /// Opening the expanded view or pressing something on a download card
-  /// restarts that card's own 5s clock — the progress card's step-aside
-  /// timer, or the completed card's dismissal — so it never vanishes
-  /// right as the user reaches for it.
-  void _restartDownloadCardClocks() {
-    if (_stack.top?.id == 'downloads' && _downloadPresentationTimer != null) {
-      _restartDownloadPresentationTimer();
-    }
-    final completed = _latestDownloadComplete;
-    if (completed != null && _stack.top?.id == completed.id) {
-      _stack.register(completed);
-    }
-  }
-
-  /// A button press on a download card: restart both the card's clock and
-  /// the island's auto-collapse countdown.
-  void _touchDownloadCards() {
-    _restartDownloadCardClocks();
+    ClockAwarenessControl.pauseTimer();
+    _refreshDashboardTasks();
     _startAutoCollapseTimer();
   }
 
-  /// Called the instant the island's own Pause button is tapped — see
-  /// _timerHeldByPause's own doc comment for what this flag actually means
-  /// and the two earlier, buggier designs it replaced.
-  void _onTimerPauseRequested() {
-    _timerHeldByPause = true;
+  void _resumeTimer(TimerTask task) {
+    final id = task.timer.id;
+    final held = _pausedTimers[id];
+    if (held == null) return;
+    // Clock's Pause button is a toggle. Keep the frozen tile (now showing
+    // Pause) until Clock lists the timer as running again, or a few seconds
+    // pass, so it never flashes away in between.
+    _pausedTimers[id] = _PausedTimer(held.timer, resuming: true);
+    ClockAwarenessControl.pauseTimer();
+    Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (_pausedTimers[id]?.resuming ?? false) {
+        _pausedTimers.remove(id);
+        _refreshDashboardTasks();
+      }
+    });
+    _refreshDashboardTasks();
+    _startAutoCollapseTimer();
   }
 
-  /// Called the instant either Cancel or Resume is tapped while a timer is
-  /// held by an earlier pause — both end the hold the same way: a canceled
-  /// or resumed timer should compete for its view slot on its own real
-  /// merits again (or, for cancel, have no slot to compete for at all),
-  /// not stay artificially pinned by a pause that's no longer in effect.
-  /// Without this, canceling or resuming a held timer would keep forcing
-  /// the timer view to stay selected for as long as the expanded view
-  /// happened to remain open — not the old permanent-forever bug, but
-  /// still wrong.
-  void _onTimerHoldReleased() {
-    _timerHeldByPause = false;
+  void _cancelTimer(TimerTask task) {
+    _pausedTimers.remove(task.timer.id);
+    ClockAwarenessControl.cancelTimer();
+    _refreshDashboardTasks();
+    _startAutoCollapseTimer();
   }
+
+  /// Collapsing ends every hold, so a timer paused here shows whatever Clock
+  /// really says the next time the card opens.
+  void _releasePausedTimers() {
+    if (_pausedTimers.isEmpty) return;
+    _pausedTimers.clear();
+    _refreshDashboardTasks();
+  }
+
+  void _addDoneDownload({
+    required String name,
+    required TransferOperation operation,
+    String? path,
+    int? sizeBytes,
+    String? kind,
+  }) {
+    final key = '${_doneCounter++}';
+    _doneDownloads.add(
+      DownloadDoneTask(
+        startedAt: DateTime.now(),
+        key: key,
+        name: name,
+        operation: operation,
+        path: path,
+        sizeBytes: sizeBytes,
+        kindDescription: kind,
+      ),
+    );
+    _startDoneTimer(key, _downloadDoneHold);
+    _refreshDashboardTasks();
+  }
+
+  void _startDoneTimer(String key, Duration hold) {
+    _doneTimers[key]?.cancel();
+    _doneDeadlines[key] = DateTime.now().add(hold);
+    _doneTimers[key] = Timer(hold, () => _removeDone(key));
+  }
+
+  void _removeDone(String key) {
+    _doneTimers.remove(key)?.cancel();
+    _doneDeadlines.remove(key);
+    _doneRemainingWhileHovered.remove(key);
+    final had = _doneDownloads.any((t) => t.key == key);
+    _doneDownloads.removeWhere((t) => t.key == key);
+    if (had && mounted) _refreshDashboardTasks();
+  }
+
+  /// Over the finished tile the hold stands still; leaving it resumes with
+  /// whatever was left (at least a moment, so it never vanishes under the
+  /// pointer as it leaves).
+  void _hoverDone(DownloadDoneTask task, bool hovering) {
+    final key = task.key;
+    if (!_doneDownloads.any((t) => t.key == key)) return;
+    if (hovering) {
+      final deadline = _doneDeadlines[key];
+      if (deadline != null) _doneRemainingWhileHovered[key] = deadline.difference(DateTime.now());
+      _doneTimers.remove(key)?.cancel();
+    } else {
+      final left = _doneRemainingWhileHovered.remove(key);
+      if (left != null) {
+        _startDoneTimer(key, left < const Duration(seconds: 1) ? const Duration(seconds: 1) : left);
+      }
+    }
+  }
+
+  /// "Show in Finder" was clicked: the tile has done its job.
+  void _dismissDone(DownloadDoneTask task) => _removeDone(task.key);
 
   void _onStackChanged() => setState(() {});
 
@@ -932,7 +879,6 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _contentTransition.forward();
     _applyFrame(animated: true);
     _startAutoCollapseTimer();
-    _restartDownloadCardClocks();
   }
 
   void _handleOutsideClick() {
@@ -999,13 +945,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     IslandWindowChannel.setInteractive(false);
     _focusNode.unfocus();
     _contentTransition.reverse();
-    // A timer held by pause only holds its view for as long as the
-    // expanded card stays open (see _timerHeldByPause's own doc comment,
-    // and buildClockAwarenessActivity's) — collapsing, for any reason, is
-    // the one thing that unconditionally ends the hold, letting whatever's
-    // actually true (a stopwatch, a different timer, nothing) show once
-    // this expands again.
-    _timerHeldByPause = false;
+    // A timer held by pause only holds its tile for as long as the
+    // expanded card stays open (see _pausedTimers' doc comment) —
+    // collapsing, for any reason, is the one thing that unconditionally ends
+    // the hold, letting whatever's actually true show once this expands again.
+    _releasePausedTimers();
     setState(() => _state = LifecycleState.collapsing);
     _applyFrame(animated: true, collapsing: true).then((_) {
       if (mounted) setState(() => _state = LifecycleState.collapsed);
@@ -1281,11 +1225,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       _lastTopId = top?.id;
       _topIdGeneration++;
     }
-    // The battery fallback (or nothing registered at all, in principle)
-    // is the only case the dots' normal centered position was ever
-    // designed for — anything else on top has its own elements roughly
-    // where a centered dot would sit.
-    final isHomeState = top == null || top.id == 'battery';
+    // Only an empty pill (nothing registered at all) has room for the dots'
+    // centered position. Every real activity — the dashboard included, whose
+    // battery and Wi-Fi sit on the right — has its own elements roughly where
+    // a centered dot would sit, so the dots tuck into the top-right corner.
+    final isHomeState = top == null;
     if (isHomeState != _lastIsHomeState) {
       _lastIsHomeState = isHomeState;
       if (isHomeState) {
@@ -1394,3 +1338,13 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   }
 }
 
+
+/// A timer the island paused, kept so its tile survives Clock no longer
+/// listing it as running. [resuming] is set once Resume is tapped, until Clock
+/// lists it again.
+class _PausedTimer {
+  const _PausedTimer(this.timer, {this.resuming = false});
+
+  final ClockRunningTimer timer;
+  final bool resuming;
+}

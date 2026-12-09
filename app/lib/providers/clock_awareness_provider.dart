@@ -175,11 +175,10 @@ class ClockAwarenessSnapshot {
 /// (see ClockActivityChannel.swift and the two native files it combines).
 ///
 /// Remembering a just-fired timer across the gap between it dropping out of
-/// the running list and the ringing signal catching up (so
-/// selectClockAwarenessView always has something to render while ringing)
-/// is handled entirely on the native side — see
-/// ClockActivityChannel.emit()'s own doc comment for why doing it there,
-/// not here, is what actually closes the race: two independently-scheduled
+/// the running list and the ringing signal catching up (so the ringing
+/// card always has something to render) is handled entirely on the native
+/// side — see ClockActivityChannel.emit()'s own doc comment for why doing it
+/// there, not here, is what actually closes the race: two independently-scheduled
 /// native callbacks (the poll timer and the ringing watcher) each call
 /// `emit()`, so only fixing it at the one place they both funnel through
 /// guarantees Dart never receives an inconsistent reading in the first
