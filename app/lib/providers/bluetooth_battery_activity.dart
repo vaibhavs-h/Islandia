@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'bluetooth_battery_provider.dart';
 
 /// Real Bluetooth accessory battery (§04/§05, alpha) — see
@@ -79,24 +80,32 @@ class _BluetoothConnectionContent extends StatelessWidget {
     final label = '$deviceName $statusText${percent != null ? ', $percent percent' : ''}';
     final iconSize = expanded ? 20.0 : 18.0;
     final fontSize = expanded ? 17.0 : 15.0;
+    // The stagger only applies to the expanded card; the collapsed pill is left exactly as it was.
+    Widget stagedIcon(Widget w) => expanded ? StagedIcon(child: w) : w;
+    Widget stagedText(Widget w) => expanded ? StagedText(child: w) : w;
+    Widget stagedControls(Widget w) => expanded ? StagedControls(child: w) : w;
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(connected ? Icons.bluetooth_connected : Icons.bluetooth_disabled, color: Colors.white, size: iconSize),
+        stagedIcon(Icon(connected ? Icons.bluetooth_connected : Icons.bluetooth_disabled, color: Colors.white, size: iconSize)),
         SizedBox(width: expanded ? 10 : 9),
         Flexible(
-          child: Text(
-            '$deviceName $statusText',
-            style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-            overflow: TextOverflow.ellipsis,
-            textAlign: expanded ? TextAlign.center : TextAlign.start,
+          child: stagedText(
+            Text(
+              '$deviceName $statusText',
+              style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
+              overflow: TextOverflow.ellipsis,
+              textAlign: expanded ? TextAlign.center : TextAlign.start,
+            ),
           ),
         ),
         if (percent != null) ...[
           SizedBox(width: expanded ? 9 : 8),
-          Icon(_batteryIconFor(percent), color: Colors.white60, size: expanded ? 17 : 15),
+          stagedControls(Icon(_batteryIconFor(percent), color: Colors.white60, size: expanded ? 17 : 15)),
           const SizedBox(width: 3),
-          Text('$percent%', style: TextStyle(color: Colors.white60, fontSize: expanded ? 15 : 13, fontWeight: FontWeight.w600)),
+          stagedControls(
+            Text('$percent%', style: TextStyle(color: Colors.white60, fontSize: expanded ? 15 : 13, fontWeight: FontWeight.w600)),
+          ),
         ],
       ],
     );
@@ -171,19 +180,23 @@ class _BluetoothBatteryExpanded extends StatelessWidget {
               excludeSemantics: true,
               child: Row(
                 children: [
-                  Icon(_batteryIconFor(device.batteryPercent), color: Colors.white, size: 18),
+                  StagedIcon(child: Icon(_batteryIconFor(device.batteryPercent), color: Colors.white, size: 18)),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      device.name,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      overflow: TextOverflow.ellipsis,
+                    child: StagedText(
+                      child: Text(
+                        device.name,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    '${device.batteryPercent}%',
-                    style: const TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600),
+                  StagedText(
+                    child: Text(
+                      '${device.batteryPercent}%',
+                      style: const TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),

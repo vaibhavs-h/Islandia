@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'weather_provider.dart';
 
 /// Same sequencing rule as buildWiFiConnectionActivity — a fresh id per
@@ -388,11 +389,15 @@ class _WeatherExpanded extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                _AnimatedWeatherIcon(weatherCode: snapshot.weatherCode, isDay: snapshot.isDay, size: 40),
+                StagedIcon(
+                  child: _AnimatedWeatherIcon(weatherCode: snapshot.weatherCode, isDay: snapshot.isDay, size: 40),
+                ),
                 const SizedBox(width: 14),
-                Text(
-                  '$tempRounded°',
-                  style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.w600),
+                StagedText(
+                  child: Text(
+                    '$tempRounded°',
+                    style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.w600),
+                  ),
                 ),
                 const SizedBox(width: 14),
                 // Flexible, not a bare Column — a long condition name
@@ -402,58 +407,62 @@ class _WeatherExpanded extends StatelessWidget {
                 // cases caught (a real RenderFlex overflow, not a
                 // hypothetical one) before this was added.
                 Flexible(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        condition,
-                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      // Only rendered once CLGeocoder has actually
-                      // resolved a name (LocationProvider.swift) — omitted
-                      // entirely rather than showing a placeholder for the
-                      // brief window right after a fresh launch where the
-                      // coordinate fix has arrived but the separate
-                      // reverse-geocode round-trip hasn't yet.
-                      if (snapshot.placeName != null)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(LucideIcons.mapPin, color: Colors.white60, size: 11),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                snapshot.placeName!,
-                                style: const TextStyle(color: Colors.white60, fontSize: 12),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                  child: StagedText(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          condition,
+                          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      Text(
-                        'Feels like $feelsLikeRounded°',
-                        style: const TextStyle(color: Colors.white60, fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                        // Only rendered once CLGeocoder has actually
+                        // resolved a name (LocationProvider.swift) — omitted
+                        // entirely rather than showing a placeholder for the
+                        // brief window right after a fresh launch where the
+                        // coordinate fix has arrived but the separate
+                        // reverse-geocode round-trip hasn't yet.
+                        if (snapshot.placeName != null)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.mapPin, color: Colors.white60, size: 11),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  snapshot.placeName!,
+                                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        Text(
+                          'Feels like $feelsLikeRounded°',
+                          style: const TextStyle(color: Colors.white60, fontSize: 13),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                _WeatherStat(value: '${snapshot.humidityPercent.round()}%', caption: 'Humidity'),
-                const _StatDivider(),
-                _WeatherStat(
-                  value: '${snapshot.windSpeedKmh.round()} km/h ${_compassDirection(snapshot.windDirectionDegrees)}',
-                  caption: 'Wind',
-                ),
-                const _StatDivider(),
-                _WeatherStat(value: 'UV ${snapshot.uvIndex.round()}', caption: 'UV Index'),
-              ],
+            StagedControls(
+              child: Row(
+                children: [
+                  _WeatherStat(value: '${snapshot.humidityPercent.round()}%', caption: 'Humidity'),
+                  const _StatDivider(),
+                  _WeatherStat(
+                    value: '${snapshot.windSpeedKmh.round()} km/h ${_compassDirection(snapshot.windDirectionDegrees)}',
+                    caption: 'Wind',
+                  ),
+                  const _StatDivider(),
+                  _WeatherStat(value: 'UV ${snapshot.uvIndex.round()}', caption: 'UV Index'),
+                ],
+              ),
             ),
           ],
         ),
@@ -474,19 +483,20 @@ class _SevereWeatherAlertContent extends StatelessWidget {
     final label = '$condition warning';
     final iconSize = expanded ? 20.0 : 18.0;
     final fontSize = expanded ? 17.0 : 15.0;
+    // The stagger only applies to the expanded card; the collapsed pill is left exactly as it was.
+    final icon = Icon(Icons.warning_amber_rounded, color: Colors.white, size: iconSize);
+    final text = Text(
+      label,
+      style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
+      overflow: TextOverflow.ellipsis,
+      textAlign: expanded ? TextAlign.center : TextAlign.start,
+    );
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.warning_amber_rounded, color: Colors.white, size: iconSize),
+        expanded ? StagedIcon(child: icon) : icon,
         SizedBox(width: expanded ? 10 : 9),
-        Flexible(
-          child: Text(
-            label,
-            style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-            overflow: TextOverflow.ellipsis,
-            textAlign: expanded ? TextAlign.center : TextAlign.start,
-          ),
-        ),
+        Flexible(child: expanded ? StagedText(child: text) : text),
       ],
     );
     return Padding(

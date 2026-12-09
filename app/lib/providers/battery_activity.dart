@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'battery_provider.dart';
 
 /// Real battery data (§04/§05, alpha) normalized into the same [Activity]
@@ -77,16 +78,20 @@ class _BatteryExpanded extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(_iconFor(snapshot), color: Colors.white, size: 32),
+                  StagedIcon(child: Icon(_iconFor(snapshot), color: Colors.white, size: 32)),
                   const SizedBox(width: 12),
-                  Text(
-                    '${snapshot.percentageRounded}%',
-                    style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w600),
+                  StagedText(
+                    child: Text(
+                      '${snapshot.percentageRounded}%',
+                      style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              Text(_statusLine(snapshot), style: const TextStyle(color: Colors.white60, fontSize: 14)),
+              StagedControls(
+                child: Text(_statusLine(snapshot), style: const TextStyle(color: Colors.white60, fontSize: 14)),
+              ),
             ],
           ),
         ),

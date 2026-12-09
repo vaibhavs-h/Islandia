@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 
 /// Each call gets its own id (see buildBluetoothConnectionActivity, the
 /// same shape for the other kind of thing a Mac connects to) instead of
@@ -46,17 +47,22 @@ class _WiFiConnectionContent extends StatelessWidget {
     final statusText = connected ? 'connected' : 'disconnected';
     final iconSize = expanded ? 20.0 : 18.0;
     final fontSize = expanded ? 17.0 : 15.0;
+    // The stagger only applies to the expanded card; the collapsed pill is left exactly as it was.
+    Widget stagedIcon(Widget w) => expanded ? StagedIcon(child: w) : w;
+    Widget stagedText(Widget w) => expanded ? StagedText(child: w) : w;
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(connected ? Icons.wifi : Icons.wifi_off, color: Colors.white, size: iconSize),
+        stagedIcon(Icon(connected ? Icons.wifi : Icons.wifi_off, color: Colors.white, size: iconSize)),
         SizedBox(width: expanded ? 10 : 9),
         Flexible(
-          child: Text(
-            '$networkName $statusText',
-            style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-            overflow: TextOverflow.ellipsis,
-            textAlign: expanded ? TextAlign.center : TextAlign.start,
+          child: stagedText(
+            Text(
+              '$networkName $statusText',
+              style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
+              overflow: TextOverflow.ellipsis,
+              textAlign: expanded ? TextAlign.center : TextAlign.start,
+            ),
           ),
         ),
       ],
