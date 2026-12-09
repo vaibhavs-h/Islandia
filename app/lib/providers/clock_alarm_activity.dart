@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'clock_awareness_provider.dart';
 
 /// Each call gets its own id — same reasoning as
@@ -156,19 +157,24 @@ class _AlarmAlertContent extends StatelessWidget {
     final label = 'Alarm $namePart${statusText.toLowerCase()}.';
     final iconSize = expanded ? 20.0 : 18.0;
     final fontSize = expanded ? 17.0 : 15.0;
+    // The stagger only applies to the expanded card; the collapsed pill is left exactly as it was.
+    final icon = Icon(Icons.alarm, color: Colors.white, size: iconSize);
+    final text = Text(
+      'Alarm $namePart$statusText',
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: fontSize,
+        fontWeight: expanded ? FontWeight.w600 : FontWeight.normal,
+      ),
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+    );
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.alarm, color: Colors.white, size: iconSize),
+        expanded ? StagedIcon(child: icon) : icon,
         SizedBox(width: expanded ? 10 : 9),
-        Flexible(
-          child: Text(
-            'Alarm $namePart$statusText',
-            style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: expanded ? FontWeight.w600 : FontWeight.normal),
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-        ),
+        Flexible(child: expanded ? StagedText(child: text) : text),
       ],
     );
     return Padding(

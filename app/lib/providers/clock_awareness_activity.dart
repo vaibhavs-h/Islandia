@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'clock_awareness_provider.dart';
 import 'duration_format.dart';
 
@@ -655,20 +656,22 @@ class _TimerExpandedState extends State<_TimerExpanded> with _ClockCommandFeedba
                 // action to replace them with.
                 if (!isRinging) ...[
                   const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StopwatchActionButton(label: 'Cancel', color: Colors.white24, onTap: _handleCancelButtonTap),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _StopwatchActionButton(
-                          label: _isPaused ? 'Resume' : 'Pause',
-                          color: _isPaused ? _timerResumeAccent : _timerAccent,
-                          onTap: _isPaused ? _handleResumeButtonTap : _handlePauseButtonTap,
+                  StagedControls(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _StopwatchActionButton(label: 'Cancel', color: Colors.white24, onTap: _handleCancelButtonTap),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _StopwatchActionButton(
+                            label: _isPaused ? 'Resume' : 'Pause',
+                            color: _isPaused ? _timerResumeAccent : _timerAccent,
+                            onTap: _isPaused ? _handleResumeButtonTap : _handlePauseButtonTap,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ],
@@ -735,49 +738,55 @@ class _TimerProgress extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.timer_outlined, color: Colors.white, size: 16),
+            const StagedIcon(child: Icon(Icons.timer_outlined, color: Colors.white, size: 16)),
             const SizedBox(width: 7),
             Flexible(
-              child: Text(
-                title,
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
+              child: StagedText(
+                child: Text(
+                  title,
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
             if (otherTimerCount > 0) ...[
               const SizedBox(width: 6),
-              Text('+$otherTimerCount', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+              StagedText(child: Text('+$otherTimerCount', style: const TextStyle(color: Colors.white60, fontSize: 12))),
             ],
           ],
         ),
         const SizedBox(height: 4),
-        Text(
-          formatTimerDuration(remaining),
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 28,
-            fontWeight: FontWeight.w300,
-            fontFeatures: [FontFeature.tabularFigures()],
+        StagedText(
+          child: Text(
+            formatTimerDuration(remaining),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 28,
+              fontWeight: FontWeight.w300,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ),
         const SizedBox(height: 6),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          // Eases to each new progressFraction rather than snapping —
-          // purely cosmetic smoothing, requested to soften the visible
-          // step whenever a value handoff (e.g. widget.timer's own
-          // pause/resume transition) lands as a single larger jump
-          // instead of the usual run of tiny per-tick steps.
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: progressFraction, end: progressFraction),
-            duration: const Duration(milliseconds: 250),
-            builder: (context, value, _) => LinearProgressIndicator(
-              value: value,
-              minHeight: 7,
-              backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation(_timerAccent),
+        StagedControls(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            // Eases to each new progressFraction rather than snapping —
+            // purely cosmetic smoothing, requested to soften the visible
+            // step whenever a value handoff (e.g. widget.timer's own
+            // pause/resume transition) lands as a single larger jump
+            // instead of the usual run of tiny per-tick steps.
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: progressFraction, end: progressFraction),
+              duration: const Duration(milliseconds: 250),
+              builder: (context, value, _) => LinearProgressIndicator(
+                value: value,
+                minHeight: 7,
+                backgroundColor: Colors.white24,
+                valueColor: const AlwaysStoppedAnimation(_timerAccent),
+              ),
             ),
           ),
         ),
@@ -880,31 +889,33 @@ class _StopwatchExpandedState extends State<_StopwatchExpanded> with _ClockComma
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(flex: 30, child: _StopwatchTimeColumn(elapsed: widget.elapsed)),
-                      Expanded(flex: 70, child: _LapTable(laps: laps)),
+                      Expanded(flex: 70, child: StagedControls(child: _LapTable(laps: laps))),
                     ],
                   ),
                 ),
                 const SizedBox(height: 6),
                 const Divider(color: Colors.white24, height: 1, thickness: 1),
                 const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StopwatchActionButton(
-                        label: 'Lap',
-                        color: Colors.white24,
-                        onTap: () => ClockAwarenessControl.lap().then(_reportResult),
+                StagedControls(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _StopwatchActionButton(
+                          label: 'Lap',
+                          color: Colors.white24,
+                          onTap: () => ClockAwarenessControl.lap().then(_reportResult),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _StopwatchActionButton(
-                        label: 'Stop',
-                        color: const Color(0xFFFF6B35),
-                        onTap: () => ClockAwarenessControl.stop().then(_reportResult),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _StopwatchActionButton(
+                          label: 'Stop',
+                          color: const Color(0xFFFF6B35),
+                          onTap: () => ClockAwarenessControl.stop().then(_reportResult),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1012,25 +1023,29 @@ class _StopwatchTimeColumn extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.timer, color: Colors.white, size: 18),
+        const StagedIcon(child: Icon(Icons.timer, color: Colors.white, size: 18)),
         const SizedBox(height: 3),
-        const Text(
-          'Stopwatch',
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+        const StagedText(
+          child: Text(
+            'Stopwatch',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+          ),
         ),
         const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            formatStopwatchDuration(elapsed),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              fontWeight: FontWeight.w300,
-              fontFeatures: [FontFeature.tabularFigures()],
+        StagedText(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              formatStopwatchDuration(elapsed),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w300,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ),
@@ -1163,19 +1178,22 @@ class _StopwatchActionButton extends StatelessWidget {
       // animate between two colors on its own. Every other caller of this
       // button (Cancel, Lap, Stop) never actually changes its own color at
       // runtime, so this costs them nothing beyond an unused capability.
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeInOut,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Center(
-                child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+      child: PressFeedback(
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeInOut,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: Center(
+                  child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
               ),
             ),
           ),
