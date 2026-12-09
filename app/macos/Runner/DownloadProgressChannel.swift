@@ -42,6 +42,7 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
     var lastName: String = ""
     var lastOperation: String = "other"
     var lastURL: URL?
+    var lastTotalUnits: Int64 = 0
     init(progress: Progress) { self.progress = progress }
   }
 
@@ -99,6 +100,15 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
         NSWorkspace.shared.open(url.deletingLastPathComponent())
       }
       result(nil)
+    case "finderIcon":
+      let icon = NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app")
+      icon.size = NSSize(width: 64, height: 64)
+      if let tiff = icon.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+        let png = bitmap.representation(using: .png, properties: [:]) {
+        result(FlutterStandardTypedData(bytes: png))
+      } else {
+        result(nil)
+      }
     case "fileIcon":
       guard let fileExtension = call.arguments as? String else {
         result(nil)
@@ -159,7 +169,12 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
     if entry.hasEverHadURL {
       let completed = !progress.isCancelled && max(entry.lastFraction, progress.fractionCompleted) >= 0.99
       var finished: [String: Any] = ["type": "finished", "name": entry.lastName, "operation": entry.lastOperation, "completed": completed]
-      if let url = entry.lastURL { finished["path"] = Self.finalURL(for: url).path }
+      if let url = entry.lastURL {
+        let final = Self.finalURL(for: url)
+        finished["path"] = final.path
+        if let size = Self.fileSize(final: final, partial: url, reportedTotal: entry.lastTotalUnits) { finished["sizeBytes"] = size }
+        if let kind = Self.kindDescription(for: final) { finished["kind"] = kind }
+      }
       eventSink?(finished)
     }
     publishActive()
@@ -191,6 +206,7 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
       entry.hasEverHadURL = true
       entry.lastName = Self.displayName(for: url)
       entry.lastURL = url
+      entry.lastTotalUnits = progress.totalUnitCount
       entry.lastFraction = progress.fractionCompleted
       entry.lastOperation = Self.operationName(progress.fileOperationKind)
       var row: [String: Any] = [
@@ -225,6 +241,29 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
   /// temporary suffix (browsers rename it in place on completion).
   private static func finalURL(for url: URL) -> URL {
     partialExtensions.contains(url.pathExtension.lowercased()) ? url.deletingPathExtension() : url
+  }
+
+  /// Size of the finished file for the completed card. The browser may not
+  /// have renamed the partial file yet when it unpublishes its progress, so
+  /// fall back to the partial file, then to the publisher's own total.
+  private static func fileSize(final: URL, partial: URL, reportedTotal: Int64) -> Int64? {
+    for candidate in [final, partial] {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
+      if let size = (try? FileManager.default.attributesOfItem(atPath: candidate.path)[.size] as? NSNumber)?.int64Value, size > 0 {
+        return size
+      }
+    }
+    return reportedTotal >= 4096 ? reportedTotal : nil
+  }
+
+  /// "ZIP Archive", "PDF Document" — the same wording Finder's Kind column
+  /// uses. From the real file when it exists, else from the extension.
+  private static func kindDescription(for url: URL) -> String? {
+    if let kind = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]).localizedTypeDescription {
+      return kind
+    }
+    return UTType(filenameExtension: url.pathExtension)?.localizedDescription
   }
 
   private static func displayName(for url: URL) -> String {

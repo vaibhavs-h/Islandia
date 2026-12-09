@@ -81,10 +81,14 @@ void main() {
         'operation': 'copying',
         'completed': true,
         'path': '/Users/me/Downloads/a.zip',
+        'sizeBytes': 651264,
+        'kind': 'ZIP Archive',
       });
       expect((done as DownloadFinished).completed, isTrue);
       expect(done.operation, TransferOperation.copying);
       expect(done.path, '/Users/me/Downloads/a.zip');
+      expect(done.sizeBytes, 651264);
+      expect(done.kind, 'ZIP Archive');
 
       final cancelled = parseDownloadEvent({'type': 'finished', 'name': 'a.zip'});
       expect((cancelled as DownloadFinished).completed, isFalse);

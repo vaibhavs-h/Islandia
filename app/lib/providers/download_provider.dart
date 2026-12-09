@@ -79,12 +79,17 @@ class DownloadsActive extends DownloadEvent {
 /// A transfer ended. [completed] is false for a cancelled or failed one —
 /// no "Download complete" should be announced for those.
 class DownloadFinished extends DownloadEvent {
-  const DownloadFinished({required this.name, required this.operation, required this.completed, this.path});
+  const DownloadFinished({required this.name, required this.operation, required this.completed, this.path, this.sizeBytes, this.kind});
   final String name;
 
   /// Where the finished file lives — what "Show in Finder" reveals. Null
   /// only if native couldn't tell.
   final String? path;
+
+  /// The finished file's size and Finder-style kind ("ZIP Archive") for
+  /// the completed card's detail line — either may be missing.
+  final int? sizeBytes;
+  final String? kind;
   final TransferOperation operation;
   final bool completed;
 }
@@ -135,6 +140,8 @@ DownloadEvent? parseDownloadEvent(Object? raw) {
         operation: TransferOperation.values.firstWhere((o) => o.name == map['operation'], orElse: () => TransferOperation.other),
         completed: map['completed'] as bool? ?? false,
         path: map['path'] as String?,
+        sizeBytes: (map['sizeBytes'] as num?)?.toInt(),
+        kind: map['kind'] as String?,
       );
     default:
       return null;
@@ -179,6 +186,19 @@ class DownloadControl {
       // Nothing useful to do if the transfer already ended — the next
       // snapshot simply won't contain it.
     }
+  }
+
+  static Future<Uint8List?>? _finderIcon;
+
+  /// Finder's own app icon, for the Show in Finder button (cached).
+  static Future<Uint8List?> finderIcon() {
+    return _finderIcon ??= () async {
+      try {
+        return await _channel.invokeMethod<Uint8List>('finderIcon');
+      } catch (_) {
+        return null;
+      }
+    }();
   }
 
   static final Map<String, Future<Uint8List?>> _iconCache = {};
