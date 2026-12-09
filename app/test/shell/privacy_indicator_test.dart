@@ -25,7 +25,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('PrivacyIndicatorController', () {
-    test('a source active for less than the prominent window skips the banner for the dot instead', () {
+    test('a source that ends within milliseconds still gets the full banner, then a brief dot', () {
       fakeAsync((async) {
         final stack = ActivityStack();
         final controller = PrivacyIndicatorController(
@@ -38,35 +38,36 @@ void main() {
         );
 
         // A screenshot's underlying signal can go true->false only a few
-        // milliseconds apart — faster than a real frame callback, and far
-        // too brief to read as text even if it somehow did render. This
-        // should swap straight to the dot rather than showing the banner.
+        // milliseconds apart. The banner must still stay up long enough to
+        // read, not flash and vanish.
         controller.handle(true);
         async.elapse(const Duration(milliseconds: 5));
         controller.handle(false);
 
-        expect(stack.top, isNull, reason: 'banner skipped, not held — too brief to read as text');
+        expect(stack.top?.id, 'test-activity', reason: 'banner held for its window even though the source stopped');
+        expect(controller.dotTransition.status, AnimationStatus.dismissed, reason: 'no dot yet');
+
+        async.elapse(const Duration(milliseconds: 4900));
+        expect(stack.top?.id, 'test-activity', reason: 'still inside the 5s window');
+
+        // Window closes: the banner steps aside for a brief dot.
+        async.elapse(const Duration(milliseconds: 100));
+        expect(stack.top, isNull);
         expect(controller.dotTransition.status, AnimationStatus.forward, reason: 'dot fading in');
 
-        // Short of the 2s mark — must still be the same forward() from
-        // above, not yet reversed.
-        async.elapse(const Duration(milliseconds: 1995));
+        async.elapse(const Duration(milliseconds: 1990));
         expect(controller.dotTransition.status, AnimationStatus.forward, reason: 'still within the 2s hold');
 
-        // Past the 2s mark — reverse() should have been called. Nothing
-        // under plain fakeAsync (no real frame pumping) ever actually ticks
-        // the controller's value away from where forward() left it without
-        // pumping, so reverse() here has nothing to animate *from* and
-        // resolves straight to dismissed — still a reliable signal that it
-        // was actually called, since status never changes on its own.
-        async.elapse(const Duration(milliseconds: 10));
+        // Past the 2s mark reverse() has been called (under plain fakeAsync
+        // nothing ticks the controller, so it resolves straight to dismissed).
+        async.elapse(const Duration(milliseconds: 20));
         expect(controller.dotTransition.status, AnimationStatus.dismissed, reason: '2s hold elapsed, reverse() called');
 
         controller.dispose();
       });
     });
 
-    test('a flicker back on while the brief dot is showing brings the banner back', () {
+    test('a flicker back on right after a brief one re-shows the banner', () {
       fakeAsync((async) {
         final stack = ActivityStack();
         var registrations = 0;
@@ -84,7 +85,7 @@ void main() {
 
         controller.handle(true);
         async.elapse(const Duration(milliseconds: 5));
-        controller.handle(false); // swaps to the brief dot
+        controller.handle(false); // too brief; the banner holds on
         async.elapse(const Duration(milliseconds: 50));
         controller.handle(true); // a second, genuinely new activation
 
@@ -288,14 +289,16 @@ void main() {
       final rightInset = pillRect.right - dotRect.right;
 
       expect(rightInset, closeTo(compactRightOffset, 1), reason: 'uses compactRightOffset, not the home rightOffset');
-      expect(topInset, closeTo(compactTopInset, 1), reason: 'lands on its own explicit target, independent of rightInset');
+      expect(
+        topInset,
+        closeTo(compactTopInset, 1),
+        reason: 'lands on its own explicit target, independent of rightInset',
+      );
 
       controller.dispose();
     });
 
-    testWidgets('at full compact, the corner dot does not overlap Now Playing\'s own play/pause icon', (
-      tester,
-    ) async {
+    testWidgets('at full compact, the corner dot does not overlap Now Playing\'s own play/pause icon', (tester) async {
       // The actual scenario that prompted compact mode in the first place:
       // real content underneath, not a bare SizedBox — this is what kept
       // getting reported as "still merging with the content" through a few
@@ -331,7 +334,11 @@ void main() {
                 height: 41,
                 child: Stack(
                   children: [
-                    Positioned.fill(child: Builder(builder: (context) => nowPlaying.collapsedBuilder(context, LifecycleState.collapsed))),
+                    Positioned.fill(
+                      child: Builder(
+                        builder: (context) => nowPlaying.collapsedBuilder(context, LifecycleState.collapsed),
+                      ),
+                    ),
                     PrivacyIndicatorDot(
                       key: dotKey,
                       transition: controller,
@@ -370,9 +377,7 @@ void main() {
       controller.dispose();
     });
 
-    testWidgets('at full compact, the closest dot stays fully clear of the pill\'s own rounded corner', (
-      tester,
-    ) async {
+    testWidgets('at full compact, the closest dot stays fully clear of the pill\'s own rounded corner', (tester) async {
       // The actual bug report this chases: with the corner-margin/inset
       // dropped low enough to clear real content (see the Now Playing test
       // above), the dot itself ended up mostly clipped away by the pill's
@@ -432,7 +437,11 @@ void main() {
         localDotRect.bottomLeft,
         localDotRect.bottomRight,
       ]) {
-        expect(pillRRect.contains(corner), isTrue, reason: 'corner $corner of $localDotRect falls outside the rounded pill');
+        expect(
+          pillRRect.contains(corner),
+          isTrue,
+          reason: 'corner $corner of $localDotRect falls outside the rounded pill',
+        );
       }
 
       controller.dispose();

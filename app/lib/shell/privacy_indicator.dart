@@ -36,6 +36,7 @@ class PrivacyIndicatorController {
   final Activity Function() buildActivity;
   final ActivityStack stack;
   final Duration prominentDuration;
+
   /// How long the small dot stays up on its own for an activation that
   /// ends before the full banner's own prominent window would have — see
   /// [handle]. Long enough to actually register as "something happened,"
@@ -47,12 +48,19 @@ class PrivacyIndicatorController {
   Timer? _prominentTimer;
   Timer? _briefDotTimer;
   bool _active = false;
+
   /// True only while the full banner is genuinely the thing on screen —
   /// from registering it until either the prominent window closes on its
   /// own (receding to the dot normally) or a brief deactivation swaps it
   /// for the dot early. This is what lets [handle] tell those two cases
   /// apart when `false` arrives.
   bool _showingBanner = false;
+
+  /// The signal went off while the banner was still up (a screenshot's can
+  /// be on and off again in a few milliseconds). The banner stays for its
+  /// full window anyway, so the message can actually be read; when it closes
+  /// the dot then shows briefly rather than persistently.
+  bool _endedDuringBanner = false;
 
   /// Only acts on a genuine off↔on transition — the underlying provider can
   /// fire more than once for the same state, and re-entering this on every
@@ -65,6 +73,7 @@ class PrivacyIndicatorController {
       if (_active) return;
       _active = true;
       _showingBanner = true;
+      _endedDuringBanner = false;
       _prominentTimer?.cancel();
       stack.register(buildActivity());
       dotTransition.value = 0;
@@ -72,27 +81,27 @@ class PrivacyIndicatorController {
         _showingBanner = false;
         stack.remove(activityId);
         dotTransition.forward();
+        if (_endedDuringBanner) {
+          // The source already stopped: the dot is only a trailing cue, held
+          // for a short, perceptible time.
+          _endedDuringBanner = false;
+          _briefDotTimer = Timer(briefDotDuration, () {
+            _briefDotTimer = null;
+            dotTransition.reverse();
+          });
+        }
       });
     } else {
       if (!_active) return;
       _active = false;
 
       if (_showingBanner) {
-        // Ending before the banner's own prominent window closed on its
-        // own means this was too brief to read as text in the first
-        // place — a screenshot's underlying signal can be on and off
-        // again in single-digit milliseconds. Skip straight to the same
-        // small dot a sustained activation recedes to, held for a fixed,
-        // actually-perceptible duration instead of whatever the real
-        // (likely imperceptible) duration happened to be.
-        _showingBanner = false;
-        _prominentTimer?.cancel();
-        stack.remove(activityId);
-        dotTransition.forward();
-        _briefDotTimer = Timer(briefDotDuration, () {
-          _briefDotTimer = null;
-          dotTransition.reverse();
-        });
+        // Ending before the banner's own window closed on its own — a
+        // screenshot's underlying signal can be on and off again in
+        // single-digit milliseconds. The banner still gets its full window
+        // (the prominent timer is left running) so "Screen Recording" is
+        // actually readable; only the dot that follows is brief.
+        _endedDuringBanner = true;
       } else {
         // Already receded to the dot on its own — a real, sustained
         // activation actually ending now.
