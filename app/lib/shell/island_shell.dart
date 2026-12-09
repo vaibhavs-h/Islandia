@@ -423,6 +423,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Same discrete-event shape as BluetoothClassicProvider above — native
     // already hands over distinct join/leave events, nothing to diff here.
     _wifiConnectionSubscription = WiFiConnectionProvider.updates.listen((event) {
+      // The network that was already joined when monitoring began is the
+      // starting state, not a join: no banner for it.
+      if (event.isBaseline) return;
       _stack.register(buildWiFiConnectionActivity(networkName: event.name, connected: event.connected));
     });
 

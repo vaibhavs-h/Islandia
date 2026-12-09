@@ -84,8 +84,10 @@ final class WiFiConnectionChannel: NSObject, FlutterStreamHandler, CWEventDelega
     // resolves is existing state, not a fresh join — same
     // "don't announce what was already true" rule
     // BluetoothClassicChannel's onListen follows for already-connected
-    // devices. Only emitted internally (lastKnownSSID), never to eventSink.
+    // devices. It IS reported, but flagged `baseline` so the shell updates
+    // the dashboard's Wi-Fi state without raising a "connected" banner.
     lastKnownSSID = wifiClient.interface()?.ssid()
+    eventSink?(["name": lastKnownSSID ?? "", "connected": lastKnownSSID != nil, "baseline": true])
   }
 
   private func stopMonitoring() {
