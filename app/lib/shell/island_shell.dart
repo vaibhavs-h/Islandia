@@ -16,6 +16,7 @@ import '../providers/calamity_alert_provider.dart';
 import '../providers/camera_activity_activity.dart';
 import '../providers/camera_activity_provider.dart';
 import '../providers/clock_alarm_activity.dart';
+import '../providers/download_activity.dart';
 import '../providers/download_provider.dart';
 import '../providers/clock_awareness_activity.dart';
 import '../providers/clock_awareness_provider.dart';
@@ -24,6 +25,7 @@ import '../providers/dashboard_activity.dart';
 import '../providers/ringing_card.dart';
 import '../providers/microphone_activity_activity.dart';
 import '../providers/microphone_activity_provider.dart';
+import '../providers/now_playing_activity.dart';
 import '../providers/now_playing_provider.dart';
 import '../providers/now_playing_visibility_gate.dart';
 import '../providers/screen_capture_activity.dart';
@@ -180,6 +182,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   StreamSubscription<NowPlayingSnapshot?>? _nowPlayingSubscription;
   StreamSubscription<AudioRouteSnapshot?>? _audioRouteSubscription;
   StreamSubscription<List<BluetoothDeviceBattery>>? _bluetoothBatterySubscription;
+
   /// Null until the first emission — that first one is the baseline of
   /// whatever's already connected when Islandia starts, not a batch of
   /// devices that all "just connected." Only emissions after that are
@@ -190,11 +193,13 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   StreamSubscription<bool>? _cameraActivitySubscription;
   StreamSubscription<bool>? _screenCaptureActivitySubscription;
   StreamSubscription<ClockAwarenessSnapshot>? _clockAwarenessSubscription;
+
   /// Null until the first snapshot arrives — lets the dashboard tasks be
   /// rebuilt from the latest Clock reading when something else (a Now
   /// Playing update, say) changes, without a fresh ClockAwarenessSnapshot of
   /// its own to hand in.
   ClockAwarenessSnapshot? _lastClockAwarenessSnapshot;
+
   /// Null until the first snapshot arrives — same guard shape as
   /// [_lastBluetoothDeviceNames]: the very first snapshot is Clock's own
   /// already-existing alarms, not a batch that all "just got created."
@@ -207,6 +212,27 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// When the shell first saw each task — breaks ties so the most recently
   /// started one ranks first.
   final Map<String, DateTime> _taskFirstSeen = {};
+
+  // ── Standalone cards ──────────────────────────────────────────────────────
+  /// How long a thing that just started (music, a timer, a stopwatch, a
+  /// transfer) gets the whole pill to itself as its own standalone card,
+  /// before the pill settles back to the dashboard that shows everything.
+  /// Opening the card's expanded view (or pressing one of its buttons)
+  /// restarts this clock. One number, so it's easy to change.
+  static const Duration _standaloneWindow = Duration(seconds: 5);
+
+  /// When each task's standalone window ends, keyed like [_taskFirstSeen].
+  final Map<String, DateTime> _standaloneExpiry = {};
+  Timer? _standaloneTimer;
+
+  /// The old standalone timer card's pause hold (see _refreshStandalone).
+  bool _timerHeldByPause = false;
+  int _clockAwarenessViewGeneration = 0;
+  ClockAwarenessView? _lastClockAwarenessView;
+
+  /// The completed-download card currently on screen, kept so an interaction
+  /// can re-register it and restart its own five seconds.
+  Activity? _latestDownloadComplete;
 
   /// Timers the island's own Pause button paused. Clock stops listing a
   /// paused timer as running, so the tile is kept from this frozen copy until
@@ -333,6 +359,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     for (final t in _doneTimers.values) {
       t.cancel();
     }
+    _standaloneTimer?.cancel();
     super.dispose();
   }
 
@@ -405,7 +432,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _wifiConnectionSubscription = WiFiConnectionProvider.updates.listen((event) {
       // A leave followed by a join is two events; the later one wins. A
       // network that was left with nothing joined after it reads as "No Wi-Fi".
-      _updateDashboard((d) => d.copyWith(wifi: DashboardWiFi(name: event.name, connected: event.connected)));
+      _updateDashboard(
+        (d) => d.copyWith(
+          wifi: DashboardWiFi(name: event.name, connected: event.connected),
+        ),
+      );
       // The state that already held at launch updates the dashboard quietly.
       if (event.isBaseline) return;
       _stack.register(buildWiFiConnectionActivity(networkName: event.name, connected: event.connected));
@@ -430,7 +461,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         case DownloadsActive(:final transfers):
           _downloadTransfers = transfers;
           _refreshDashboardTasks();
-        case DownloadFinished(:final name, :final operation, :final completed, :final path, :final sizeBytes, :final kind):
+        case DownloadFinished(
+          :final name,
+          :final operation,
+          :final completed,
+          :final path,
+          :final sizeBytes,
+          :final kind,
+        ):
           if (completed) {
             _addDoneDownload(name: name, operation: operation, path: path, sizeBytes: sizeBytes, kind: kind);
           }
@@ -582,7 +620,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       final after = currentById[id]!;
       if (before.enabled == after.enabled) continue;
       if (!after.enabled && _looksLikeAutoDisable(after)) continue;
-      _stack.register(buildAlarmAlertActivity(alarm: after, kind: after.enabled ? AlarmChangeKind.enabled : AlarmChangeKind.disabled));
+      _stack.register(
+        buildAlarmAlertActivity(alarm: after, kind: after.enabled ? AlarmChangeKind.enabled : AlarmChangeKind.disabled),
+      );
       return;
     }
 
@@ -619,11 +659,13 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// a popularity contest against them.
   void _refreshRingingTimerActivity(ClockAwarenessSnapshot snapshot) {
     if (snapshot.isAlarmRinging) {
-      _stack.register(buildTimerRingingActivity(
-        snapshot,
-        onDismiss: () => ClockAwarenessControl.ringingAction('stop'),
-        onRepeat: () => ClockAwarenessControl.ringingAction('repeat'),
-      ));
+      _stack.register(
+        buildTimerRingingActivity(
+          snapshot,
+          onDismiss: () => ClockAwarenessControl.ringingAction('stop'),
+          onRepeat: () => ClockAwarenessControl.ringingAction('repeat'),
+        ),
+      );
     } else {
       _stack.remove('timer-ringing');
     }
@@ -631,12 +673,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Restored: the refactor that split out timer-ringing dropped this
     // registration, so a ringing scheduled alarm never reached the pill.
     if (snapshot.isScheduledAlarmRinging) {
-      _stack.register(buildAlarmRingingActivity(
-        alarm: _alarmFiringNow(snapshot.alarms),
-        now: DateTime.now(),
-        onSnooze: () => ClockAwarenessControl.ringingAction('snooze'),
-        onStop: () => ClockAwarenessControl.ringingAction('stop'),
-      ));
+      _stack.register(
+        buildAlarmRingingActivity(
+          alarm: _alarmFiringNow(snapshot.alarms),
+          now: DateTime.now(),
+          onSnooze: () => ClockAwarenessControl.ringingAction('snooze'),
+          onStop: () => ClockAwarenessControl.ringingAction('stop'),
+        ),
+      );
     } else {
       _stack.remove('alarm-ringing');
     }
@@ -662,7 +706,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Back in Clock's running list means it's running again: no longer held.
     _pausedTimers.removeWhere((id, _) => live.any((t) => t.id == id));
 
-    DateTime seen(String id) => _taskFirstSeen.putIfAbsent(id, DateTime.now);
+    DateTime seen(String id) => _taskFirstSeen.putIfAbsent(id, () {
+      // The first time a thing shows up it gets its standalone window.
+      _standaloneExpiry[id] = DateTime.now().add(_standaloneWindow);
+      return DateTime.now();
+    });
     final tasks = <DashboardTask>[];
 
     final nowPlaying = _lastNowPlaying;
@@ -687,7 +735,146 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
     final ids = {for (final t in tasks) t.id};
     _taskFirstSeen.removeWhere((id, _) => !ids.contains(id));
+    _standaloneExpiry.removeWhere((id, _) => !ids.contains(id));
     _updateDashboard((d) => d.copyWith(tasks: tasks, actions: _dashboardActions));
+    _refreshStandalone();
+  }
+
+  /// The old priority queue, with a time limit. Each ongoing thing is also
+  /// registered as its own standalone card in its usual tier (transfers at the
+  /// alert tier; music, a timer or a stopwatch at the clock tier, decided by
+  /// [resolveClockTierWinner]) but only while its window is open. When no
+  /// window is open the dashboard, registered at the lowest tier, is on top.
+  void _refreshStandalone() {
+    final now = DateTime.now();
+    bool open(String id) => _standaloneExpiry[id]?.isAfter(now) ?? false;
+    final snapshot = _lastClockAwarenessSnapshot;
+
+    // Transfers.
+    if (_downloadTransfers.any((t) => open('download:${t.id}'))) {
+      _stack.register(buildDownloadActivity(_downloadTransfers, onControlPressed: _touchStandalone));
+    } else {
+      _stack.remove('downloads');
+    }
+
+    // Music / timer / stopwatch share the clock tier: one winner.
+    final nowPlaying = _lastNowPlaying;
+    final musicOpen = nowPlaying != null && !_nowPlayingVisibility.isHidden && open('now-playing');
+    final timers = [
+      for (final t in snapshot?.timers ?? const <ClockRunningTimer>[])
+        if (open('timer:${t.id}')) t,
+    ];
+    final stopwatchOpen = snapshot?.stopwatch != null && open('stopwatch');
+    final soonest = timers.isEmpty ? null : timers.first;
+    final winner = _timerHeldByPause && soonest != null
+        ? ClockTierWinner.timer
+        : resolveClockTierWinner(
+            hasStopwatch: stopwatchOpen,
+            timerRemaining: soonest?.remaining,
+            nowPlayingVisible: musicOpen,
+          );
+
+    switch (winner) {
+      case ClockTierWinner.stopwatch:
+      case ClockTierWinner.timer:
+        final view = winner == ClockTierWinner.timer ? ClockAwarenessView.timer : ClockAwarenessView.stopwatch;
+        if (view != _lastClockAwarenessView) _clockAwarenessViewGeneration++;
+        _lastClockAwarenessView = view;
+        _stack.remove('now-playing');
+        final shown = ClockAwarenessSnapshot(
+          isAlarmRinging: snapshot!.isAlarmRinging,
+          timers: timers,
+          stopwatch: stopwatchOpen ? snapshot.stopwatch : null,
+          alarms: snapshot.alarms,
+          isScheduledAlarmRinging: snapshot.isScheduledAlarmRinging,
+        );
+        _stack.register(
+          buildClockAwarenessActivity(
+            shown,
+            view,
+            generation: _clockAwarenessViewGeneration,
+            onTimerPauseRequested: () {
+              _timerHeldByPause = true;
+              // So the dashboard keeps the paused timer too.
+              if (soonest != null) {
+                _pausedTimers[soonest.id] = _PausedTimer(
+                  ClockRunningTimer(
+                    id: soonest.id,
+                    remaining: soonest.currentRemaining(),
+                    title: soonest.title,
+                    duration: soonest.duration,
+                  ),
+                );
+              }
+              _touchStandalone();
+            },
+            onTimerCancelRequested: () {
+              _timerHeldByPause = false;
+              if (soonest != null) _pausedTimers.remove(soonest.id);
+              _touchStandalone();
+            },
+            onTimerResumeRequested: () {
+              _timerHeldByPause = false;
+              if (soonest != null) {
+                final held = _pausedTimers[soonest.id];
+                if (held != null) _pausedTimers[soonest.id] = _PausedTimer(held.timer, resuming: true);
+              }
+              _touchStandalone();
+            },
+          ),
+        );
+      case ClockTierWinner.nowPlaying:
+        _lastClockAwarenessView = null;
+        _stack.remove('clock-awareness-$_clockAwarenessViewGeneration');
+        _stack.register(
+          buildNowPlayingActivity(nowPlaying!, audioRoute: _lastAudioRoute, onControlPressed: _touchStandalone),
+        );
+      case ClockTierWinner.none:
+        _lastClockAwarenessView = null;
+        _stack.remove('clock-awareness-$_clockAwarenessViewGeneration');
+        _stack.remove('now-playing');
+    }
+    _scheduleStandaloneTimer();
+  }
+
+  /// Wakes up when the next window closes, so the pill can shift to the
+  /// dashboard. While the card is open (expanded) or being pointed at, the
+  /// window is renewed instead, so it never changes under the user.
+  void _scheduleStandaloneTimer() {
+    _standaloneTimer?.cancel();
+    final now = DateTime.now();
+    DateTime? next;
+    for (final expiry in _standaloneExpiry.values) {
+      if (expiry.isAfter(now) && (next == null || expiry.isBefore(next))) next = expiry;
+    }
+    if (next == null) return;
+    _standaloneTimer = Timer(next.difference(now) + const Duration(milliseconds: 30), () {
+      if (!mounted) return;
+      final open = _state == LifecycleState.expanded || _state == LifecycleState.interactive || _isHovering;
+      // This fires just after a window closed, so renew the ones that have only
+      // just run out, not just those still open.
+      if (open) _extendStandalone(grace: const Duration(seconds: 1));
+      _refreshStandalone();
+    });
+  }
+
+  /// Restarts the window of everything that is currently showing as a card
+  /// (or ran out less than [grace] ago).
+  void _extendStandalone({Duration grace = Duration.zero}) {
+    final now = DateTime.now();
+    for (final id in _standaloneExpiry.keys.toList()) {
+      if (_standaloneExpiry[id]!.isAfter(now.subtract(grace))) _standaloneExpiry[id] = now.add(_standaloneWindow);
+    }
+    final done = _latestDownloadComplete;
+    if (done != null && _stack.top?.id == done.id) _stack.register(done);
+    _scheduleStandaloneTimer();
+  }
+
+  /// A button press on a standalone card: restart its window and the island's
+  /// auto-collapse countdown.
+  void _touchStandalone() {
+    _extendStandalone();
+    _startAutoCollapseTimer();
   }
 
   late final DashboardActions _dashboardActions = DashboardActions(
@@ -767,6 +954,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     );
     _startDoneTimer(key, _downloadDoneHold);
     _refreshDashboardTasks();
+    // The standalone "complete" card, at the alert tier, as before.
+    final card = buildDownloadCompleteActivity(
+      name: name,
+      operation: operation,
+      path: path,
+      sizeBytes: sizeBytes,
+      kind: kind,
+      onControlPressed: _touchStandalone,
+    );
+    _latestDownloadComplete = card;
+    _stack.register(card);
   }
 
   void _startDoneTimer(String key, Duration hold) {
@@ -879,6 +1077,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _contentTransition.forward();
     _applyFrame(animated: true);
     _startAutoCollapseTimer();
+    // Opening a standalone card's expanded view restarts its window.
+    _extendStandalone();
   }
 
   void _handleOutsideClick() {
@@ -949,6 +1149,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // expanded card stays open (see _pausedTimers' doc comment) —
     // collapsing, for any reason, is the one thing that unconditionally ends
     // the hold, letting whatever's actually true show once this expands again.
+    _timerHeldByPause = false;
     _releasePausedTimers();
     setState(() => _state = LifecycleState.collapsing);
     _applyFrame(animated: true, collapsing: true).then((_) {
@@ -1305,7 +1506,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                 borderRadius: BorderRadius.circular(radius),
                                 border: Border.all(
                                   color: ringingBorder.withValues(
-                                    alpha: _state == LifecycleState.expanded || _state == LifecycleState.interactive ? 0.28 : 0.6,
+                                    alpha: _state == LifecycleState.expanded || _state == LifecycleState.interactive
+                                        ? 0.28
+                                        : 0.6,
                                   ),
                                   width: 1.5,
                                 ),
@@ -1337,7 +1540,6 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     );
   }
 }
-
 
 /// A timer the island paused, kept so its tile survives Clock no longer
 /// listing it as running. [resuming] is set once Resume is tapped, until Clock
