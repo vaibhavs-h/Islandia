@@ -78,8 +78,14 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     /// Total bytes on disk — nil for `.text` (see [attributedText]'s own
     /// comment, same reasoning: nothing on disk to measure). For `.folder`
     /// this is the real recursive total of everything inside it, not just
-    /// the directory entry's own few-KB size — see [Self.recursiveSize].
+    /// the directory entry's own few-KB size — see ShelfCopier.recursiveSize.
     let sizeBytes: Int64?
+    /// Finder's own "Kind" wording ("PDF Document", "Folder") — nil for text.
+    let kindDescription: String?
+    /// A folder's direct, visible children — what Finder's "14 items" counts.
+    let itemCount: Int?
+    /// Only for `.text`.
+    let wordCount: Int?
   }
 
   /// `~/Library/Caches/<bundle id>/Shelf/` — Caches, not Application
@@ -211,11 +217,12 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     clearStorageDirectory()
 
     let isSameVolume = sameVolume(sourceURL, Self.storageDirectory)
+    let name = sourceURL.lastPathComponent
     if !isSameVolume {
       // A cross-volume copy is real disk I/O, not instant — tell Dart so
       // it can show an in-progress state rather than the pill silently
       // doing nothing for however long the copy takes.
-      emit(copyingDisplayName: sourceURL.lastPathComponent)
+      emit(copyingDisplayName: name)
     }
 
     // FileManager.copyItem already transparently uses APFS's
@@ -227,20 +234,39 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     // real syscall and the cross-volume case can be genuinely slow.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       do {
-        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        if isSameVolume {
+          try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        } else {
+          // Cross-volume: measure the source first so Dart can show a real
+          // "X of Y" bar, then copy while ShelfCopier reports bytes landed.
+          // Main-queue hops are FIFO, so every progress update below is
+          // delivered before the final "holding" emit.
+          let total = ShelfCopier.recursiveSize(of: sourceURL, isDirectory: isDirectory) ?? 0
+          DispatchQueue.main.async { self?.emit(copyingDisplayName: name, copiedBytes: 0, totalBytes: total) }
+          try ShelfCopier.copy(from: sourceURL, to: destinationURL, isDirectory: isDirectory, totalBytes: total) { copied in
+            DispatchQueue.main.async { self?.emit(copyingDisplayName: name, copiedBytes: copied, totalBytes: total) }
+          }
+        }
         // Measured on the already-copied destination, not the source — the
         // Shelf's own storage is what actually counts against the user's
         // disk, and measuring post-copy also means a folder whose contents
         // changed between drag-start and copy-finish still reports what's
         // really sitting in Shelf right now, not a stale pre-copy guess.
-        let size = Self.recursiveSize(of: destinationURL, isDirectory: isDirectory)
+        let size = ShelfCopier.recursiveSize(of: destinationURL, isDirectory: isDirectory)
+        let kind = (try? destinationURL.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+        let itemCount = isDirectory
+          ? (try? FileManager.default.contentsOfDirectory(at: destinationURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.count
+          : nil
         DispatchQueue.main.async {
           self?.heldItem = HeldItem(
             kind: isDirectory ? .folder : .file,
             fileURL: destinationURL,
             attributedText: nil,
-            displayName: sourceURL.lastPathComponent,
-            sizeBytes: size
+            displayName: name,
+            sizeBytes: size,
+            kindDescription: kind,
+            itemCount: itemCount,
+            wordCount: nil
           )
           self?.emit()
         }
@@ -258,29 +284,18 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
 
   private func acceptText(_ attributed: NSAttributedString) {
     clearStorageDirectory()
-    heldItem = HeldItem(kind: .text, fileURL: nil, attributedText: attributed, displayName: attributed.string, sizeBytes: nil)
+    let words = attributed.string.split(whereSeparator: { $0.isWhitespace }).count
+    heldItem = HeldItem(
+      kind: .text,
+      fileURL: nil,
+      attributedText: attributed,
+      displayName: attributed.string,
+      sizeBytes: nil,
+      kindDescription: nil,
+      itemCount: nil,
+      wordCount: words
+    )
     emit()
-  }
-
-  /// A single file's own `.fileSize` for the non-directory case; a real
-  /// recursive walk (`FileManager.enumerator`, which descends into every
-  /// subdirectory on its own) summing every regular file's `.fileSize`
-  /// for a directory — `attributesOfItem` on a directory URL directly
-  /// would report only that directory entry's own few-KB metadata size,
-  /// not the actual total of what's inside it.
-  private static func recursiveSize(of url: URL, isDirectory: Bool) -> Int64? {
-    if !isDirectory {
-      return (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64
-    }
-    guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey], options: [], errorHandler: nil) else {
-      return nil
-    }
-    var total: Int64 = 0
-    for case let fileURL as URL in enumerator {
-      let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-      total += Int64(size)
-    }
-    return total
   }
 
   /// [reason] exists purely for Dart's own exit-animation choice
@@ -552,6 +567,9 @@ extension ShelfChannel {
     if let sizeBytes = heldItem.sizeBytes {
       payload["sizeBytes"] = sizeBytes
     }
+    if let kindDescription = heldItem.kindDescription { payload["kindDescription"] = kindDescription }
+    if let itemCount = heldItem.itemCount { payload["itemCount"] = itemCount }
+    if let wordCount = heldItem.wordCount { payload["wordCount"] = wordCount }
 
     if let fileURL = heldItem.fileURL {
       let icon = NSWorkspace.shared.icon(forFile: fileURL.path)
@@ -568,8 +586,11 @@ extension ShelfChannel {
   /// enough for Dart to show a brief in-progress affordance instead of the
   /// pill silently doing nothing while a cross-volume copy (never
   /// instant, unlike the same-volume clone case) actually runs.
-  private func emit(copyingDisplayName: String) {
-    eventSink?(["state": "copying", "displayName": copyingDisplayName])
+  private func emit(copyingDisplayName: String, copiedBytes: Int64? = nil, totalBytes: Int64? = nil) {
+    var payload: [String: Any] = ["state": "copying", "displayName": copyingDisplayName]
+    if let copiedBytes { payload["copiedBytes"] = copiedBytes }
+    if let totalBytes { payload["totalBytes"] = totalBytes }
+    eventSink?(payload)
   }
 
   private func pngData(from image: NSImage) -> Data? {

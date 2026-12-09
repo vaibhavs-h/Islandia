@@ -33,6 +33,11 @@ class ShelfSnapshot {
     this.displayName,
     this.thumbnailPng,
     this.sizeBytes,
+    this.kindDescription,
+    this.itemCount,
+    this.wordCount,
+    this.copiedBytes,
+    this.totalBytes,
     this.pendingDelete = false,
     this.isDragging = false,
     this.emptyReason,
@@ -40,13 +45,23 @@ class ShelfSnapshot {
 
   const ShelfSnapshot.empty({ShelfEmptyReason? reason}) : this._(isEmpty: true, isCopying: false, emptyReason: reason);
 
-  const ShelfSnapshot.copying(String displayName) : this._(isEmpty: false, isCopying: true, displayName: displayName);
+  const ShelfSnapshot.copying(String displayName, {int? copiedBytes, int? totalBytes})
+    : this._(
+        isEmpty: false,
+        isCopying: true,
+        displayName: displayName,
+        copiedBytes: copiedBytes,
+        totalBytes: totalBytes,
+      );
 
   const ShelfSnapshot.holding({
     required ShelfItemKind kind,
     required String displayName,
     Uint8List? thumbnailPng,
     int? sizeBytes,
+    String? kindDescription,
+    int? itemCount,
+    int? wordCount,
     bool pendingDelete = false,
     bool isDragging = false,
   }) : this._(
@@ -56,6 +71,9 @@ class ShelfSnapshot {
          displayName: displayName,
          thumbnailPng: thumbnailPng,
          sizeBytes: sizeBytes,
+         kindDescription: kindDescription,
+         itemCount: itemCount,
+         wordCount: wordCount,
          pendingDelete: pendingDelete,
          isDragging: isDragging,
        );
@@ -81,6 +99,29 @@ class ShelfSnapshot {
   /// it, computed natively (see ShelfChannel.swift's own recursiveSize),
   /// not just the directory entry's own few-KB metadata size.
   final int? sizeBytes;
+
+  /// Finder's own wording for the file's type ("PDF Document") — only for
+  /// `.file`/`.folder`; null for text and when the system had no name.
+  final String? kindDescription;
+
+  /// A folder's direct, visible children (what Finder calls "14 items").
+  final int? itemCount;
+
+  /// Words in a held text snippet.
+  final int? wordCount;
+
+  /// Bytes landed so far and in total for a cross-volume copy — only on a
+  /// `.copying` snapshot, and only once the total has been measured.
+  final int? copiedBytes;
+  final int? totalBytes;
+
+  /// 0..1 copy progress, or null while the total isn't known yet.
+  double? get copyFraction {
+    final copied = copiedBytes;
+    final total = totalBytes;
+    if (copied == null || total == null || total <= 0) return null;
+    return (copied / total).clamp(0.0, 1.0);
+  }
 
   /// True only while a drag-out is in flight and currently hovering back
   /// over the island's own window (see ShelfChannel.swift's
@@ -116,7 +157,11 @@ class ShelfProvider {
       final state = map['state'] as String;
       switch (state) {
         case 'copying':
-          return ShelfSnapshot.copying(map['displayName'] as String);
+          return ShelfSnapshot.copying(
+            map['displayName'] as String,
+            copiedBytes: (map['copiedBytes'] as num?)?.toInt(),
+            totalBytes: (map['totalBytes'] as num?)?.toInt(),
+          );
         case 'holding':
           final kindString = map['kind'] as String;
           final kind = ShelfItemKind.values.firstWhere((k) => k.name == kindString);
@@ -126,6 +171,9 @@ class ShelfProvider {
             displayName: map['displayName'] as String,
             thumbnailPng: thumbnailData is Uint8List ? thumbnailData : null,
             sizeBytes: (map['sizeBytes'] as num?)?.toInt(),
+            kindDescription: map['kindDescription'] as String?,
+            itemCount: (map['itemCount'] as num?)?.toInt(),
+            wordCount: (map['wordCount'] as num?)?.toInt(),
             pendingDelete: map['pendingDelete'] as bool? ?? false,
             isDragging: map['isDragging'] as bool? ?? false,
           );
