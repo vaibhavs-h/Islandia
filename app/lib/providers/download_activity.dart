@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
+import '../shell/motion_widgets.dart';
 import 'byte_size_format.dart';
 import 'download_provider.dart';
 
@@ -29,19 +30,6 @@ String _verb(TransferOperation operation) {
     TransferOperation.compressing => 'Compressing',
     TransferOperation.duplicating => 'Duplicating',
     TransferOperation.other => 'Transferring',
-  };
-}
-
-String _pastTense(TransferOperation operation) {
-  return switch (operation) {
-    TransferOperation.downloading => 'downloaded',
-    TransferOperation.receiving => 'received',
-    TransferOperation.copying => 'copied',
-    TransferOperation.uploading => 'uploaded',
-    TransferOperation.decompressing => 'extracted',
-    TransferOperation.compressing => 'compressed',
-    TransferOperation.duplicating => 'duplicated',
-    TransferOperation.other => 'finished',
   };
 }
 
@@ -79,8 +67,10 @@ Activity buildDownloadActivity(List<DownloadTransfer> transfers, {VoidCallback? 
   return Activity(
     id: 'downloads',
     priority: ActivityPriority.alert,
-    collapsedBuilder: (context, state) => _DownloadContent(transfers: transfers, expanded: false, onControlPressed: onControlPressed),
-    expandedBuilder: (context, state) => _DownloadContent(transfers: transfers, expanded: true, onControlPressed: onControlPressed),
+    collapsedBuilder: (context, state) =>
+        _DownloadContent(transfers: transfers, expanded: false, onControlPressed: onControlPressed),
+    expandedBuilder: (context, state) =>
+        _DownloadContent(transfers: transfers, expanded: true, onControlPressed: onControlPressed),
   );
 }
 
@@ -97,6 +87,8 @@ Activity buildDownloadCompleteActivity({
   required String name,
   required TransferOperation operation,
   String? path,
+  int? sizeBytes,
+  String? kind,
   VoidCallback? onControlPressed,
 }) {
   _downloadCompleteSequence++;
@@ -105,8 +97,24 @@ Activity buildDownloadCompleteActivity({
     priority: ActivityPriority.alert,
     isTransient: true,
     autoDismissAfter: downloadCompleteDuration,
-    collapsedBuilder: (context, state) => _DownloadCompleteContent(name: name, operation: operation, path: path, expanded: false, onControlPressed: onControlPressed),
-    expandedBuilder: (context, state) => _DownloadCompleteContent(name: name, operation: operation, path: path, expanded: true, onControlPressed: onControlPressed),
+    collapsedBuilder: (context, state) => _DownloadCompleteContent(
+      name: name,
+      operation: operation,
+      path: path,
+      sizeBytes: sizeBytes,
+      kind: kind,
+      expanded: false,
+      onControlPressed: onControlPressed,
+    ),
+    expandedBuilder: (context, state) => _DownloadCompleteContent(
+      name: name,
+      operation: operation,
+      path: path,
+      sizeBytes: sizeBytes,
+      kind: kind,
+      expanded: true,
+      onControlPressed: onControlPressed,
+    ),
   );
 }
 
@@ -185,47 +193,69 @@ class _DownloadContent extends StatelessWidget {
   Widget _collapsed(String title, double? fraction, bool multiple, DownloadTransfer primary) {
     final paused = !multiple && primary.isPaused;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Semantics(
-        label: '$title, ${paused ? 'paused' : fraction == null ? 'in progress' : '${_percent(fraction)} percent'}.',
+        label:
+            '$title, ${paused
+                ? 'paused'
+                : fraction == null
+                ? 'in progress'
+                : '${_percent(fraction)} percent'}.',
         excludeSemantics: true,
         liveRegion: true,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
+        // Laid out like Now Playing: the file's icon alone on the left, and
+        // everything else (name, percent, bar) stacked in the column to its
+        // right — the bar sits under the text only, never under the icon.
+        // Paused is conveyed by the dimmed bar and the expanded view's
+        // "Paused" label.
+        child: Row(
           children: [
-            Row(
-              children: [
-                // The file's own type icon, like Now Playing's artwork —
-                // the paused state is conveyed by the dimmed bar and the
-                // expanded view's "Paused" label instead.
-                _FileIcon(
-                  fileName: multiple ? '' : primary.name,
-                  fallback: multiple ? Icons.swap_vert : _icon(primary.operation),
-                  size: 22,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-                if (fraction != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    '${_percent(fraction)}%',
-                    style: const TextStyle(color: Colors.white70, fontSize: 14, fontFeatures: [FontFeature.tabularFigures()]),
+            _FileIcon(
+              fileName: multiple ? '' : primary.name,
+              fallback: multiple ? Icons.swap_vert : _icon(primary.operation),
+              size: 28,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(color: Colors.white, fontSize: 14),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (fraction != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${_percent(fraction)}%',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 14,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      key: const ValueKey('download-bar-collapsed'),
+                      value: fraction,
+                      minHeight: 3,
+                      color: paused ? Colors.white54 : Colors.white,
+                      backgroundColor: Colors.white24,
+                    ),
                   ),
                 ],
-              ],
-            ),
-            const SizedBox(height: 5),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                key: const ValueKey('download-bar-collapsed'),
-                value: fraction,
-                minHeight: 3,
-                color: paused ? Colors.white54 : Colors.white,
-                backgroundColor: Colors.white24,
               ),
             ),
           ],
@@ -255,57 +285,74 @@ class _DownloadContent extends StatelessWidget {
           children: [
             Row(
               children: [
-                _FileIcon(
-                  fileName: multiple ? '' : primary.name,
-                  fallback: multiple ? Icons.swap_vert : _icon(primary.operation),
-                  size: 40,
+                StagedIcon(
+                  child: _FileIcon(
+                    fileName: multiple ? '' : primary.name,
+                    fallback: multiple ? Icons.swap_vert : _icon(primary.operation),
+                    size: 40,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        multiple ? 'Transferring' : _verb(primary.operation),
-                        style: const TextStyle(color: Colors.white60, fontSize: 12),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        title,
-                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                  child: StagedText(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          multiple ? 'Transferring' : _verb(primary.operation),
+                          style: const TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          title,
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 if (!multiple) ..._buttons(primary),
               ],
             ),
             const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                key: const ValueKey('download-bar'),
-                value: fraction,
-                minHeight: 6,
-                color: paused ? Colors.white54 : Colors.white,
-                backgroundColor: Colors.white24,
+            StagedControls(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  key: const ValueKey('download-bar'),
+                  value: fraction,
+                  minHeight: 6,
+                  color: paused ? Colors.white54 : Colors.white,
+                  backgroundColor: Colors.white24,
+                ),
               ),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(left, style: const TextStyle(color: Colors.white70, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-                if (rightParts.isNotEmpty)
-                  Text(
-                    rightParts.join(' · '),
-                    style: const TextStyle(color: Colors.white70, fontSize: 13, fontFeatures: [FontFeature.tabularFigures()]),
+            StagedControls(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      left,
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-              ],
+                  if (rightParts.isNotEmpty)
+                    Text(
+                      rightParts.join(' · '),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -317,26 +364,36 @@ class _DownloadContent extends StatelessWidget {
     return [
       if (t.isPausable) ...[
         const SizedBox(width: 8),
-        _RoundButton(
-          key: const ValueKey('download-pause-resume'),
-          icon: t.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-          label: t.isPaused ? 'Resume download' : 'Pause download',
-          onTap: () {
-            (t.isPaused ? DownloadControl.resume(t.id) : DownloadControl.pause(t.id));
-            onControlPressed?.call();
-          },
+        StagedControls(
+          child: PressFeedback(
+            borderRadius: BorderRadius.circular(15),
+            child: _RoundButton(
+              key: const ValueKey('download-pause-resume'),
+              icon: t.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              label: t.isPaused ? 'Resume download' : 'Pause download',
+              onTap: () {
+                (t.isPaused ? DownloadControl.resume(t.id) : DownloadControl.pause(t.id));
+                onControlPressed?.call();
+              },
+            ),
+          ),
         ),
       ],
       if (t.isCancellable) ...[
         const SizedBox(width: 8),
-        _RoundButton(
-          key: const ValueKey('download-cancel'),
-          icon: Icons.close_rounded,
-          label: 'Cancel download',
-          onTap: () {
-            DownloadControl.cancel(t.id);
-            onControlPressed?.call();
-          },
+        StagedControls(
+          child: PressFeedback(
+            borderRadius: BorderRadius.circular(15),
+            child: _RoundButton(
+              key: const ValueKey('download-cancel'),
+              icon: Icons.close_rounded,
+              label: 'Cancel download',
+              onTap: () {
+                DownloadControl.cancel(t.id);
+                onControlPressed?.call();
+              },
+            ),
+          ),
         ),
       ],
     ];
@@ -406,18 +463,62 @@ class _RoundButton extends StatelessWidget {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
-          child: Padding(padding: const EdgeInsets.all(6), child: Icon(icon, color: Colors.white, size: 18)),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(icon, color: Colors.white, size: 18),
+          ),
         ),
       ),
     );
   }
 }
 
+/// "Download Complete", "Copy Complete"… — the completed card's headline.
+String completeHeadline(TransferOperation operation) {
+  return switch (operation) {
+    TransferOperation.downloading || TransferOperation.receiving => 'Download Complete',
+    TransferOperation.copying || TransferOperation.duplicating => 'Copy Complete',
+    TransferOperation.uploading => 'Upload Complete',
+    TransferOperation.decompressing => 'Extraction Complete',
+    TransferOperation.compressing => 'Compression Complete',
+    TransferOperation.other => 'Transfer Complete',
+  };
+}
+
+/// "636 KB", "1.7 MB" — Finder's own style: whole kilobytes, one decimal from
+/// megabytes up (formatByteSize's decimal KB reads fussy on a small file).
+String completedSizeText(int bytes) {
+  if (bytes >= 1024 && bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
+  return formatByteSize(bytes);
+}
+
+/// "636 KB · ZIP Archive" — whichever of the two native could determine.
+/// (No "Just now": the card is live-only and never shown again, so it
+/// would always say the same thing.)
+String? completedDetailLine({int? sizeBytes, String? kind}) {
+  final parts = <String>[
+    if (sizeBytes != null) completedSizeText(sizeBytes),
+    if (kind != null && kind.isNotEmpty) _titleCase(kind),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+/// "ZIP archive" -> "ZIP Archive": macOS words some kinds in sentence case
+/// ("JPEG image"); the card capitalizes every word for a consistent look.
+/// Only each word's first letter changes, so "PDF" and "iCloud" stay intact.
+String _titleCase(String text) {
+  return text.split(' ').map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1)).join(' ');
+}
+
+const Color _completeGreen = Color(0xFF30D158);
+
 class _DownloadCompleteContent extends StatelessWidget {
   const _DownloadCompleteContent({
     required this.name,
     required this.operation,
     required this.path,
+    required this.sizeBytes,
+    required this.kind,
     required this.expanded,
     required this.onControlPressed,
   });
@@ -425,42 +526,62 @@ class _DownloadCompleteContent extends StatelessWidget {
   final String name;
   final TransferOperation operation;
   final String? path;
+  final int? sizeBytes;
+  final String? kind;
   final bool expanded;
   final VoidCallback? onControlPressed;
-
-  String get _headline {
-    final past = _pastTense(operation);
-    return past[0].toUpperCase() + past.substring(1);
-  }
 
   @override
   Widget build(BuildContext context) {
     return expanded ? _expanded() : _collapsed();
   }
 
+  Widget _headline(double fontSize) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Pops in with a touch of overshoot while the tick draws on — the
+        // shared "this succeeded" moment (see CheckPop).
+        CheckPop(size: fontSize + 2, circleColor: _completeGreen, checkColor: Colors.black),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            completeHeadline(operation),
+            style: TextStyle(color: _completeGreen, fontSize: fontSize, fontWeight: FontWeight.w500),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _collapsed() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Semantics(
-        label: '$name ${_pastTense(operation)}.',
+        label: '${completeHeadline(operation)}. $name.',
         excludeSemantics: true,
         liveRegion: true,
         child: Row(
           children: [
-            _FileIcon(fileName: name, fallback: _icon(operation), size: 24),
+            _FileIcon(fileName: name, fallback: _icon(operation), size: 26),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_headline, style: const TextStyle(color: Colors.white60, fontSize: 11), maxLines: 1),
-                  Text(name, style: const TextStyle(color: Colors.white, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  _headline(11),
+                  Text(
+                    name,
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            const Icon(Icons.check_circle, color: Colors.greenAccent, size: 20),
           ],
         ),
       ),
@@ -468,66 +589,108 @@ class _DownloadCompleteContent extends StatelessWidget {
   }
 
   Widget _expanded() {
+    final detail = completedDetailLine(sizeBytes: sizeBytes, kind: kind);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       // No excludeSemantics: it would hide the button's own label.
       child: Semantics(
-        label: '$name ${_pastTense(operation)}.',
+        label: '${completeHeadline(operation)}. $name.',
         liveRegion: true,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Row(
               children: [
-                _FileIcon(fileName: name, fallback: _icon(operation), size: 40),
+                // The file's icon with a green check badge on its corner.
+                StagedIcon(
+                  child: SizedBox(
+                    width: 52,
+                    height: 48,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          child: _FileIcon(fileName: name, fallback: _icon(operation), size: 44),
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: CheckPop(
+                            key: const ValueKey('download-complete-badge'),
+                            size: 20,
+                            circleColor: _completeGreen,
+                            checkColor: Colors.white,
+                            border: Border.all(color: Colors.black, width: 2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.check_circle, color: Colors.greenAccent, size: 14),
-                          const SizedBox(width: 5),
-                          Text(_headline, style: const TextStyle(color: Colors.greenAccent, fontSize: 12)),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        name,
-                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                  child: StagedText(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _headline(12),
+                        const SizedBox(height: 1),
+                        Text(
+                          name,
+                          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (detail != null)
+                          Text(
+                            detail,
+                            style: const TextStyle(color: Colors.white60, fontSize: 12),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
             if (path != null) ...[
-              const SizedBox(height: 14),
-              Semantics(
-                button: true,
-                label: 'Show in Finder',
-                excludeSemantics: true,
-                onTap: _reveal,
-                child: Material(
-                  color: Colors.white12,
-                  shape: const StadiumBorder(),
-                  child: InkWell(
-                    key: const ValueKey('download-show-in-finder'),
-                    customBorder: const StadiumBorder(),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: StagedControls(
+                  child: Semantics(
+                    button: true,
+                    label: 'Show in Finder',
+                    excludeSemantics: true,
                     onTap: _reveal,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.folder_open_rounded, color: Colors.white, size: 16),
-                          SizedBox(width: 8),
-                          Text('Show in Finder', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
-                        ],
+                    child: PressFeedback(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Material(
+                        color: Colors.white12,
+                        borderRadius: BorderRadius.circular(9),
+                        child: InkWell(
+                          key: const ValueKey('download-show-in-finder'),
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: _reveal,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _FinderIcon(),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Show in Finder',
+                                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -545,5 +708,27 @@ class _DownloadCompleteContent extends StatelessWidget {
     if (p != null) DownloadControl.reveal(p);
     // Counts as an interaction: the shell restarts the card's 5s clock.
     onControlPressed?.call();
+  }
+}
+
+/// Finder's own app icon, as on the Show in Finder button — a plain folder
+/// glyph until (or unless) the real one loads.
+class _FinderIcon extends StatelessWidget {
+  const _FinderIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 20,
+      height: 20,
+      child: FutureBuilder<Uint8List?>(
+        future: DownloadControl.finderIcon(),
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null) return const Icon(Icons.folder_open_rounded, color: Colors.white, size: 18);
+          return Image.memory(bytes, width: 20, height: 20, gaplessPlayback: true);
+        },
+      ),
+    );
   }
 }

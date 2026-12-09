@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islandia/engine/activity.dart';
 import 'package:islandia/providers/download_activity.dart';
+import 'package:islandia/shell/motion_widgets.dart';
 import 'package:islandia/providers/download_provider.dart';
 
 DownloadTransfer transfer({
@@ -81,6 +82,23 @@ void main() {
     expect(find.text('42%'), findsOneWidget);
     final bar = tester.widget<LinearProgressIndicator>(find.byKey(const ValueKey('download-bar-collapsed')));
     expect(bar.value, closeTo(0.429, 1e-9));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('collapsed layout: the icon sits alone on the left and the bar starts to its right, never under it', (tester) async {
+    final activity = buildDownloadActivity([transfer(name: 'movie.mp4')]);
+    await pump(tester, (c) => activity.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
+
+    final icon = tester.getRect(find.byKey(const ValueKey('download-file-icon-movie.mp4')));
+    final bar = tester.getRect(find.byKey(const ValueKey('download-bar-collapsed')));
+    final name = tester.getRect(find.text('movie.mp4'));
+
+    expect(bar.left, greaterThanOrEqualTo(icon.right), reason: 'the bar must not extend under the icon');
+    expect(name.left, greaterThanOrEqualTo(icon.right));
+    expect(bar.left, closeTo(name.left, 1), reason: 'bar and name share the same left edge');
+    // The icon is vertically centered against the whole pill.
+    final boxCenterY = tester.getCenter(find.byType(Center).first).dy;
+    expect(icon.center.dy, closeTo(boxCenterY, 1.5));
     expect(tester.takeException(), isNull);
   });
 
@@ -290,18 +308,55 @@ void main() {
       expect(a.id, isNot(b.id));
     });
 
-    testWidgets('collapsed shows the file icon slot, the name, a past-tense headline and a check', (tester) async {
+    testWidgets('collapsed shows the file icon slot, the name and a green "Download Complete" headline', (tester) async {
       final a = buildDownloadCompleteActivity(name: 'a.zip', operation: TransferOperation.downloading);
       await pump(tester, (c) => a.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
       expect(find.text('a.zip'), findsOneWidget);
-      expect(find.text('Downloaded'), findsOneWidget);
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.text('Download Complete'), findsOneWidget);
+      expect(find.byType(CheckPop), findsOneWidget);
       expect(find.byKey(const ValueKey('download-file-icon-a.zip')), findsOneWidget);
+      expect(tester.widget<Text>(find.text('a.zip')).style!.fontSize, lessThanOrEqualTo(12), reason: 'the collapsed name stays small next to the headline');
 
       final b = buildDownloadCompleteActivity(name: 'b.zip', operation: TransferOperation.copying);
       await pump(tester, (c) => b.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
-      expect(find.text('Copied'), findsOneWidget);
+      expect(find.text('Copy Complete'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('expanded matches the design: badge on the icon, headline, name, "size · kind" (never "Just now"), full-width button', (tester) async {
+      final a = buildDownloadCompleteActivity(
+        name: 'Holiday-Photos.zip',
+        operation: TransferOperation.downloading,
+        path: '/Users/me/Downloads/Holiday-Photos.zip',
+        sizeBytes: 636 * 1024,
+        kind: 'ZIP Archive',
+      );
+      await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
+
+      expect(find.text('Download Complete'), findsOneWidget);
+      expect(find.text('Holiday-Photos.zip'), findsOneWidget);
+      expect(find.text('636 KB · ZIP Archive'), findsOneWidget);
+      expect(find.textContaining('Just now'), findsNothing);
+      expect(find.byKey(const ValueKey('download-complete-badge')), findsOneWidget);
+      expect(find.text('Show in Finder'), findsOneWidget);
+
+      // The button spans the card's width (inside its 16px padding).
+      final buttonRect = tester.getRect(find.byKey(const ValueKey('download-show-in-finder')));
+      expect(buttonRect.width, closeTo(360 - 32, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('completedDetailLine and completedSizeText follow Finder style', () {
+      expect(completedSizeText(636 * 1024), '636 KB');
+      expect(completedSizeText(1887437), '1.8 MB');
+      expect(completedSizeText(512), '512 B');
+      expect(completedDetailLine(sizeBytes: 636 * 1024, kind: 'ZIP Archive'), '636 KB · ZIP Archive');
+      expect(completedDetailLine(sizeBytes: 636 * 1024), '636 KB');
+      expect(completedDetailLine(kind: 'PDF Document'), 'PDF Document');
+      expect(completedDetailLine(), isNull);
+      expect(completedDetailLine(kind: ''), isNull);
+      expect(completedDetailLine(sizeBytes: 636 * 1024, kind: 'ZIP archive'), '636 KB · ZIP Archive');
+      expect(completedDetailLine(kind: 'JPEG image'), 'JPEG Image');
     });
 
     testWidgets('expanded shows icon, name and a Show in Finder button that reveals the path and restarts the clock', (tester) async {

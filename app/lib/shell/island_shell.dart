@@ -447,12 +447,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
           _knownDownloadIds = ids;
           _downloadTransfers = transfers;
           _refreshDownloadActivity(hasNewTransfer: hasNewTransfer);
-        case DownloadFinished(:final name, :final operation, :final completed, :final path):
+        case DownloadFinished(:final name, :final operation, :final completed, :final path, :final sizeBytes, :final kind):
           if (completed) {
             final activity = buildDownloadCompleteActivity(
               name: name,
               operation: operation,
               path: path,
+              sizeBytes: sizeBytes,
+              kind: kind,
               onControlPressed: _touchDownloadCards,
             );
             _latestDownloadComplete = activity;
