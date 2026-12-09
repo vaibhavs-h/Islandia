@@ -58,6 +58,11 @@ Activity buildSevereWeatherAlertActivity(WeatherSnapshot snapshot) {
 /// guess). Every other condition (cloudy, rain, snow, etc.) keeps one icon
 /// regardless of time of day, matching the reference — only its Sun/Moon
 /// pair varies by isDay too.
+/// The glyph and wording the weather cards use, shared with the dashboard.
+IconData weatherIconFor(int weatherCode, {required bool isDay}) => _iconFor(weatherCode, isDay: isDay);
+String weatherConditionFor(int weatherCode) => _conditionFor(weatherCode);
+String weatherCompassDirection(double degrees) => _compassDirection(degrees);
+
 IconData _iconFor(int weatherCode, {required bool isDay}) {
   if (weatherCode <= 1) return isDay ? LucideIcons.sun : LucideIcons.moon;
   if (weatherCode <= 3) return LucideIcons.cloud;

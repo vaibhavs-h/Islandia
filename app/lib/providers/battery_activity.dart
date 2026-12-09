@@ -23,6 +23,9 @@ IconData _iconFor(BatterySnapshot snapshot) {
   return Icons.battery_full;
 }
 
+/// "Charging", "Charged", "On power adapter" or "On battery" — shared with the dashboard.
+String batteryStatusLine(BatterySnapshot snapshot) => _statusLine(snapshot);
+
 String _statusLine(BatterySnapshot snapshot) {
   if (snapshot.isCharged && snapshot.isOnACPower) return 'Charged';
   if (snapshot.isCharging) return 'Charging';

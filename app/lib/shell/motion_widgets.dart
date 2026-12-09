@@ -277,3 +277,58 @@ class _PressFeedbackState extends State<PressFeedback> {
     );
   }
 }
+
+/// A number that rolls when it changes: the old value slides 4 px out and
+/// fades while the new one slides in from the same side (180 ms,
+/// easeOutCubic). An increase rolls upward, a decrease downward. Static
+/// otherwise — pass [value] (the number behind [text]) so the direction is
+/// known; without it the roll always runs upward.
+class RollingText extends StatefulWidget {
+  const RollingText({super.key, required this.text, required this.style, this.value});
+
+  final String text;
+  final TextStyle style;
+  final num? value;
+
+  @override
+  State<RollingText> createState() => _RollingTextState();
+}
+
+class _RollingTextState extends State<RollingText> {
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(covariant RollingText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final now = widget.value;
+    final before = oldWidget.value;
+    if (now != null && before != null && now != before) _direction = now > before ? 1 : -1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentKey = ValueKey<String>(widget.text);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeOutCubic,
+      layoutBuilder: (current, previous) =>
+          Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
+      transitionBuilder: (child, animation) {
+        final incoming = child.key == currentKey;
+        return FadeTransition(
+          opacity: animation,
+          child: AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (context, child) => Transform.translate(
+              offset: Offset(0, (incoming ? _direction : -_direction) * 4.0 * (1 - animation.value)),
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: Text(widget.text, key: currentKey, style: widget.style, maxLines: 1),
+    );
+  }
+}
