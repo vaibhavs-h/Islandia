@@ -91,6 +91,9 @@ final class ClockActivityChannel: NSObject, FlutterStreamHandler {
         ClockTimerController.send(.cancel) { result($0) }
       case "pauseTimer":
         ClockTimerController.send(.pause) { result($0) }
+      case "ringingAction":
+        let action = (call.arguments as? [String: Any])?["action"] as? String ?? ""
+        RingingNotificationController.perform(action: action) { result($0) }
       default:
         result(FlutterMethodNotImplemented)
       }

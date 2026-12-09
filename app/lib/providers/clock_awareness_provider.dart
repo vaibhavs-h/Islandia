@@ -279,6 +279,15 @@ class ClockAwarenessControl {
   static Future<bool> cancelTimer() => _invoke('cancelTimer');
   static Future<bool> pauseTimer() => _invoke('pauseTimer');
 
+  /// Presses [action] (`stop`, `repeat` or `snooze`) on the system
+  /// notification banner a fired timer or alarm is ringing from — that
+  /// banner, not Clock's own window, is where those buttons live. `false`
+  /// when no banner with that action could be found or pressed.
+  static Future<bool> ringingAction(String action) async {
+    final result = await _channel.invokeMethod<bool>('ringingAction', {'action': action});
+    return result ?? false;
+  }
+
   static Future<bool> _invoke(String method) async {
     final result = await _channel.invokeMethod<bool>(method);
     return result ?? false;
