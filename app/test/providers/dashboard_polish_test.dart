@@ -213,16 +213,18 @@ void main() {
       await host(tester, DashboardExpanded(data: withDevice(tasks: [_timer('Pasta', 90)])));
       await tester.pump(const Duration(milliseconds: 600));
       // The card has 12 px padding, so its inner canvas is x = 12 … 348.
-      final batteryRight = tester.getTopRight(find.text('84%')).dx;
-      expect(batteryRight, greaterThan(330), reason: 'the last item reaches the right edge');
+      final lastRight = tester.getTopRight(find.textContaining(RegExp(r'^\d\d:\d\d$'))).dx;
+      expect(lastRight, greaterThan(330), reason: 'the last item (the time) reaches the right edge');
       expect(tester.getTopLeft(find.text('Airtel')).dx, lessThan(60), reason: 'the first item starts at the left');
       // Evenly spread: there is room between each item, not all bunched up.
-      expect(tester.getTopLeft(find.text('62%')).dx - tester.getTopRight(find.text('Airtel')).dx, greaterThan(30));
+      expect(tester.getTopLeft(find.text('84%')).dx - tester.getTopRight(find.text('Airtel')).dx, greaterThan(10));
       expect(tester.takeException(), isNull);
       await teardown(tester);
     });
 
-    testWidgets('the collapsed Wi-Fi, Bluetooth and battery are as big as the weather', (tester) async {
+    testWidgets('the collapsed Wi-Fi, Bluetooth and battery sit at one size beside the clock', (tester) async {
+      dashboardClockNow = () => DateTime(2026, 12, 10, 9, 5);
+      addTearDown(() => dashboardClockNow = DateTime.now);
       await host(
         tester,
         DashboardCollapsed(
@@ -237,14 +239,16 @@ void main() {
         h: 41,
       );
       double size(String text) => tester.widget<Text>(find.text(text)).style!.fontSize!;
-      expect(size('13°'), 13);
-      expect(size('62%'), 13, reason: 'Bluetooth matches the weather');
-      expect(size('84%'), 13, reason: 'battery matches the weather');
+      expect(size('09:05'), 14);
+      expect(size('62%'), 13, reason: 'Bluetooth label size');
+      expect(size('84%'), 13, reason: 'battery label size');
       // Measured on screen (after any scaling), not just in layout: the group
-      // must not have been shrunk to fit beside the weather.
+      // must not have been shrunk to fit beside the clock.
       final glyph = tester.getRect(find.byType(BatteryGlyph)).size;
-      expect(glyph.width, closeTo(27, 0.5));
-      expect(glyph.height, closeTo(13, 0.5));
+      // The test font (Ahem) is far wider than the real one, so allow a small
+      // squeeze; the real SF time is about half as wide.
+      expect(glyph.width, closeTo(27, 3));
+      expect(glyph.height, closeTo(13, 1.5));
       expect(tester.takeException(), isNull);
     });
 

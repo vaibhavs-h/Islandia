@@ -1,15 +1,19 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
 import '../shell/motion.dart';
 import '../shell/motion_widgets.dart';
-import 'battery_activity.dart' show batteryStatusLine;
+import 'battery_activity.dart' show batteryCriticalPercent, batteryLowPercent, batteryStatusLine;
 import 'battery_provider.dart';
 import 'bluetooth_battery_provider.dart';
 import 'clock_awareness_provider.dart';
 import 'dashboard_deck.dart';
 import 'dashboard_layout.dart';
 import 'dashboard_tasks.dart';
+import 'dashboard_tokens.dart';
 import 'weather_activity.dart' show weatherCompassDirection, weatherConditionFor, weatherIconFor;
 import 'weather_provider.dart';
 
@@ -106,29 +110,25 @@ Activity buildDashboardActivity(DashboardData data) {
 }
 
 // ── Palette (pure black pill; one accent per kind) ──────────────────────────
-const Color _weatherBlue = Color(0xFF64D2FF);
 const Color _bluetoothBlue = Color(0xFF0A84FF);
 const Color _good = Color(0xFF30D158);
 const Color _warn = Color(0xFFFF9F0A);
 const Color _bad = Color(0xFFFF453A);
-const Color _alarmYellow = Color(0xFFFFD60A);
-const Color _secondaryText = Color(0xFFA1A1AA);
-const Color _mutedText = Color(0xFF8E8E93);
-const Color _cardFill = Color(0xFF141416);
 const Color _chipFill = Color(0xFF1C1C1E);
 
 Color _batteryColor(BatterySnapshot b) {
   if (b.isCharging) return _good;
-  if (b.percentageRounded <= 10) return _bad;
-  if (b.percentageRounded <= 20) return _warn;
+  if (b.percentageRounded <= batteryCriticalPercent) return _bad;
+  if (b.percentageRounded <= batteryLowPercent) return _warn;
   return Colors.white;
 }
 
 String _degrees(double celsius) => '${celsius.round()}°';
 
-String _semanticsSummary(DashboardData data) {
+String _semanticsSummary(DashboardData data, {String? time}) {
   final parts = <String>[];
-  final w = data.weather;
+  if (time != null) parts.add(time);
+  final w = time == null ? data.weather : null;
   if (w != null) parts.add('${w.temperatureCelsius.round()} degrees, ${weatherConditionFor(w.weatherCode)}');
   final wifi = data.wifi;
   if (wifi != null) parts.add(wifi.connected ? 'Wi-Fi ${wifi.name}' : 'No Wi-Fi');
@@ -161,6 +161,70 @@ class DashboardCollapsed extends StatelessWidget {
   }
 }
 
+/// The time source for the collapsed clock; tests replace it.
+@visibleForTesting
+DateTime Function() dashboardClockNow = DateTime.now;
+
+/// 24-hour "HH:mm" in the Mac's own time zone.
+String _clockText(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// The collapsed pill's left slot: the local time as a 24-hour digital clock.
+/// It redraws only when the minute changes (one timer aimed at the next
+/// minute boundary), so it costs nothing between ticks.
+class _DashboardClock extends StatefulWidget {
+  const _DashboardClock({this.style});
+
+  final TextStyle? style;
+
+  @override
+  State<_DashboardClock> createState() => _DashboardClockState();
+}
+
+class _DashboardClockState extends State<_DashboardClock> {
+  Timer? _timer;
+  late DateTime _now;
+
+  @override
+  void initState() {
+    super.initState();
+    _now = dashboardClockNow();
+    _schedule();
+  }
+
+  void _schedule() {
+    final next = DateTime(_now.year, _now.month, _now.day, _now.hour, _now.minute + 1);
+    // A small pad so the tick lands just after the boundary, never before it.
+    final wait = next.difference(_now) + const Duration(milliseconds: 50);
+    _timer = Timer(wait, () {
+      if (!mounted) return;
+      setState(() => _now = dashboardClockNow());
+      _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _clockText(_now),
+      maxLines: 1,
+      style:
+          widget.style ??
+          const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+    );
+  }
+}
+
 class _IdleRow extends StatelessWidget {
   const _IdleRow({required this.data, this.nowPlaying});
 
@@ -169,7 +233,6 @@ class _IdleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final weather = data.weather;
     final wifi = data.wifi;
     final noWifi = wifi != null && !wifi.connected;
     final battery = data.battery;
@@ -211,20 +274,11 @@ class _IdleRow extends StatelessWidget {
         children: [
           Expanded(
             child: Semantics(
-              label: _semanticsSummary(data),
+              label: _semanticsSummary(data, time: _clockText(dashboardClockNow())),
               excludeSemantics: true,
               child: Row(
                 children: [
-                  if (weather != null)
-                    _IconLabel(
-                      icon: weatherIconFor(weather.weatherCode, isDay: weather.isDay),
-                      iconColor: _weatherBlue,
-                      iconSize: 16,
-                      gap: 4,
-                      label: _degrees(weather.temperatureCelsius),
-                      rollValue: weather.temperatureCelsius.round(),
-                      labelStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
+                  const _DashboardClock(),
                   // The right-hand cluster takes ALL the room left of the
                   // weather (a Spacer beside it would split that room in two
                   // and shrink the cluster to fit half), and only scales down
@@ -278,7 +332,7 @@ class _TaskRow extends StatelessWidget {
     final primary = layout.primary!;
     final hasRight = layout.chips.isNotEmpty || layout.moreCount > 0;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
           Expanded(
@@ -308,9 +362,9 @@ class _TaskRow extends StatelessWidget {
             ),
           ),
           if (hasRight) ...[
-            const SizedBox(width: 8),
-            Container(width: 1, height: 20, color: Colors.white.withValues(alpha: 0.1)),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            Container(width: 1, height: 17, color: DashColors.divider),
+            const SizedBox(width: 6),
             for (var i = 0; i < layout.chips.length; i++) ...[
               if (i > 0) const SizedBox(width: 4),
               _Pop(key: ValueKey('chip:${layout.chips[i].id}'), child: buildTaskChip(layout.chips[i])),
@@ -397,15 +451,11 @@ class _IconLabel extends StatelessWidget {
     required this.labelStyle,
     this.iconSize = 14,
     this.gap = 3,
-    this.rollValue,
     this.shrink = false,
   });
 
   /// Let the label ellipsize instead of forcing the row wider.
   final bool shrink;
-
-  /// When set, [label] rolls (see RollingText) as this number changes.
-  final num? rollValue;
 
   final IconData icon;
   final Color iconColor;
@@ -425,10 +475,8 @@ class _IconLabel extends StatelessWidget {
           Flexible(
             child: Text(label, style: labelStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
           )
-        else if (rollValue == null)
-          Text(label, style: labelStyle, maxLines: 1)
         else
-          RollingText(text: label, style: labelStyle, value: rollValue),
+          Text(label, style: labelStyle, maxLines: 1),
       ],
     );
   }
@@ -579,7 +627,7 @@ class _DashboardExpandedState extends State<DashboardExpanded> {
       label: _semanticsSummary(data),
       excludeSemantics: layout.mode == DashboardMode.idle,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(6),
         child: SizedBox(
           width: dashboardCanvasWidth,
           height: dashboardCanvasHeight,
@@ -646,8 +694,8 @@ class _DashboardExpandedState extends State<DashboardExpanded> {
   }
 }
 
-/// Music-only: every normal stat squeezed into 72 px (weather 168 wide, the
-/// rest in two 34 px cards) so the Now Playing row can sit under them.
+/// Music-only: every normal stat squeezed into 78 px (weather 186 wide, the
+/// rest in two 36 px cards) so the Now Playing row can sit under them.
 class _CompactGrid extends StatelessWidget {
   const _CompactGrid({required this.data});
 
@@ -655,108 +703,56 @@ class _CompactGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final w = data.weather;
     final b = data.battery;
     final a = data.nextAlarm;
     final wifi = data.wifi;
-    final device = data.bluetooth.isEmpty ? null : data.bluetooth.first;
-    final extraDevices = data.bluetooth.length > 1 ? data.bluetooth.length - 1 : 0;
+    final devices = data.bluetooth;
+    final device = devices.isEmpty ? null : devices.first;
+    final extra = devices.length > 1 ? devices.length - 1 : 0;
     return SizedBox(
-      height: 72,
+      height: 78,
       child: Row(
         children: [
-          _Card(
-            width: 168,
-            height: 72,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            child: w == null
-                ? const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('Weather unavailable', style: TextStyle(color: _mutedText, fontSize: 11)),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        height: 16,
-                        child: Row(
-                          children: [
-                            Icon(weatherIconFor(w.weatherCode, isDay: w.isDay), size: 15, color: _weatherBlue),
-                            const SizedBox(width: 4),
-                            RollingText(
-                              text: _degrees(w.temperatureCelsius),
-                              value: w.temperatureCelsius.round(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                height: 1.0,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                weatherConditionFor(w.weatherCode),
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _line(
-                        'Feels ${_degrees(w.apparentTemperatureCelsius)}${w.placeName != null ? ' · ${w.placeName}' : ''}',
-                        const TextStyle(color: _secondaryText, fontSize: 11),
-                      ),
-                      _line(
-                        'Humidity ${w.humidityPercent.round()}% · UV ${w.uvIndex.round()}',
-                        const TextStyle(color: _mutedText, fontSize: 11),
-                      ),
-                      _line(
-                        'Wind ${w.windSpeedKmh.round()} km/h ${weatherCompassDirection(w.windDirectionDegrees)}',
-                        const TextStyle(color: _mutedText, fontSize: 11),
-                      ),
-                    ],
-                  ),
-          ),
+          _WeatherCard(weather: data.weather, width: 186, height: 78),
           const SizedBox(width: 6),
           Column(
             children: [
               _Card(
-                width: 162,
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                width: 156,
+                height: 36,
+                borderRadius: dashboardCorners(topRight: true),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _line(
-                      b == null ? 'No battery' : '${b.percentageRounded}% · ${batteryStatusLine(b)}',
-                      TextStyle(
-                        color: b != null && b.isCharging ? _good : Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                    if (b != null)
+                      _line(
+                        '${b.percentageRounded}% · ${batteryStatusLine(b)}',
+                        TextStyle(
+                          color: b.isCharging ? DashColors.charging : _batteryColor(b),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        height: 15,
                       ),
-                      height: 12,
-                    ),
                     _line(
                       a == null
                           ? 'No alarm set'
                           : (a.title.isEmpty || a.title == 'Alarm'
                                 ? a.formattedTime()
                                 : '${a.formattedTime()} · ${a.title}'),
-                      TextStyle(color: a == null ? _mutedText : _alarmYellow, fontSize: 11),
-                      height: 12,
+                      TextStyle(color: a == null ? DashColors.textMuted : DashColors.textSecondary, fontSize: 11),
+                      height: 13,
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               _Card(
-                width: 162,
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                width: 156,
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -764,18 +760,20 @@ class _CompactGrid extends StatelessWidget {
                     _line(
                       wifi == null ? 'Wi-Fi not available' : (wifi.connected ? wifi.name : 'No Wi-Fi'),
                       TextStyle(
-                        color: wifi == null ? _mutedText : (wifi.connected ? Colors.white : _bad),
-                        fontSize: 12,
+                        color: wifi == null
+                            ? DashColors.textMuted
+                            : (wifi.connected ? DashColors.textPrimary : DashColors.critical),
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
-                      height: 12,
+                      height: 15,
                     ),
                     _line(
                       device == null
                           ? 'No Bluetooth devices'
-                          : '${device.name} ${device.batteryPercent}%${extraDevices > 0 ? ' · +$extraDevices' : ''}',
-                      const TextStyle(color: _secondaryText, fontSize: 11),
-                      height: 12,
+                          : '${device.name} ${device.batteryPercent}%${extra > 0 ? ' · +$extra' : ''}',
+                      const TextStyle(color: DashColors.textSecondary, fontSize: 11),
+                      height: 13,
                     ),
                   ],
                 ),
@@ -788,8 +786,9 @@ class _CompactGrid extends StatelessWidget {
   }
 }
 
-/// With tasks on screen the stats shrink to one read-only 20 px line (weather,
-/// Wi-Fi, Bluetooth, battery). The right 16 px stay clear for the privacy dots.
+/// The read-only strip over task tiles: weather, Wi-Fi, battery and the time,
+/// spread edge to edge with small dots between. The network name gives way
+/// (ellipsis) before anything else does.
 class _HeaderStrip extends StatelessWidget {
   const _HeaderStrip({required this.data});
 
@@ -799,43 +798,36 @@ class _HeaderStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final w = data.weather;
     final wifi = data.wifi;
-    final device = data.bluetooth.isEmpty ? null : data.bluetooth.first;
     final b = data.battery;
     final noWifi = wifi != null && !wifi.connected;
-    final parts = <Widget>[
+    const style = TextStyle(
+      color: DashColors.textPrimary,
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    final items = <Widget>[
       if (w != null)
         _IconLabel(
           icon: weatherIconFor(w.weatherCode, isDay: w.isDay),
-          iconColor: _weatherBlue,
-          iconSize: 14,
+          iconColor: DashColors.weather,
+          iconSize: 13,
           gap: 4,
           label: _degrees(w.temperatureCelsius),
-          labelStyle: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+          labelStyle: style,
         ),
       if (wifi != null)
-        // The network name gives way (ellipsis) before anything else does.
         Flexible(
           child: _IconLabel(
             icon: noWifi ? Icons.wifi_off : Icons.wifi,
-            iconColor: noWifi ? _bad : _secondaryText,
-            iconSize: 14,
+            iconColor: noWifi ? DashColors.critical : DashColors.textSecondary,
+            iconSize: 13,
             gap: 4,
             label: noWifi ? 'No Wi-Fi' : wifi.name,
-            labelStyle: TextStyle(color: noWifi ? _bad : Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+            labelStyle: style.copyWith(color: noWifi ? DashColors.critical : DashColors.textPrimary),
             shrink: true,
           ),
         ),
-      if (device != null)
-        noWifi
-            ? const Icon(Icons.bluetooth, size: 14, color: _bluetoothBlue)
-            : _IconLabel(
-                icon: Icons.bluetooth,
-                iconColor: _bluetoothBlue,
-                iconSize: 14,
-                gap: 3,
-                label: '${device.batteryPercent}%',
-                labelStyle: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-              ),
       if (b != null)
         _IconLabel(
           icon: b.isCharging ? Icons.battery_charging_full : Icons.battery_full,
@@ -843,38 +835,62 @@ class _HeaderStrip extends StatelessWidget {
           iconSize: 14,
           gap: 3,
           label: '${b.percentageRounded}%',
-          labelStyle: TextStyle(color: _batteryColor(b), fontSize: 12, fontWeight: FontWeight.w600),
+          labelStyle: style.copyWith(color: _batteryColor(b), fontWeight: FontWeight.w600),
         ),
+      _DashboardClock(style: style.copyWith(fontWeight: FontWeight.w600)),
     ];
-    // Spread edge to edge so the strip fills the card's width instead of
-    // sitting to the left. The privacy dots sit above the strip, in the
-    // padding, so the right edge is free.
-    return SizedBox(
-      height: dashboardHeaderHeight,
-      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: parts),
+    final children = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      if (i > 0) children.add(const _StripDot());
+      children.add(items[i]);
+    }
+    // 8 px in from the sides; the privacy dots sit in the padding above.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: SizedBox(
+        height: dashboardHeaderHeight,
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: children),
+      ),
     );
   }
 }
 
-class _Card extends StatelessWidget {
-  const _Card({required this.width, required this.height, required this.padding, required this.child});
+class _StripDot extends StatelessWidget {
+  const _StripDot();
 
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 2.5,
+    height: 2.5,
+    decoration: const BoxDecoration(color: DashColors.textMuted, shape: BoxShape.circle),
+  );
+}
+
+class _Card extends StatelessWidget {
+  const _Card({
+    required this.width,
+    required this.height,
+    required this.padding,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(dashboardCardRadius)),
+    this.ambient,
+  });
+
+  final BorderRadius borderRadius;
   final double width;
   final double height;
   final EdgeInsets padding;
   final Widget child;
+  final Color? ambient;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return DashSurface(
       width: width,
       height: height,
       padding: padding,
-      decoration: BoxDecoration(
-        color: _cardFill,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
+      radius: borderRadius,
+      ambient: ambient,
       child: child,
     );
   }
@@ -890,49 +906,74 @@ Widget _line(String text, TextStyle style, {double height = 12}) {
   );
 }
 
+/// Weather: one big temperature, the condition beside it, then "feels like ·
+/// place" and a line of humidity, UV and wind (the compass direction goes
+/// first if the line is too long).
 class _WeatherCard extends StatelessWidget {
-  const _WeatherCard({required this.weather});
+  const _WeatherCard({required this.weather, this.width = 196, this.height = 74});
 
   final WeatherSnapshot? weather;
+  final double width;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final w = weather;
+    final radius = dashboardCorners(topLeft: true);
     if (w == null) {
-      return const _Card(
-        width: 194,
-        height: 66,
-        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Text('Weather unavailable', style: TextStyle(color: _mutedText, fontSize: 11)),
+      return _Card(
+        width: width,
+        height: height,
+        borderRadius: radius,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: const Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off, size: 16, color: DashColors.textMuted),
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Weather unavailable',
+                  style: TextStyle(color: DashColors.textMuted, fontSize: 11.5),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
     final feels = 'Feels ${_degrees(w.apparentTemperatureCelsius)}${w.placeName != null ? ' · ${w.placeName}' : ''}';
+    final stats = '${w.humidityPercent.round()}% · UV ${w.uvIndex.round()}';
+    final wind = '${w.windSpeedKmh.round()} km/h ${weatherCompassDirection(w.windDirectionDegrees)}';
+    final big = height >= 74;
     return _Card(
-      width: 194,
-      height: 66,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      width: width,
+      height: height,
+      borderRadius: radius,
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: big ? 8 : 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            height: 18,
+            height: big ? 24 : 22,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Icon(weatherIconFor(w.weatherCode, isDay: w.isDay), size: 16, color: _weatherBlue),
-                const SizedBox(width: 4),
+                Icon(weatherIconFor(w.weatherCode, isDay: w.isDay), size: 20, color: DashColors.weather),
+                const SizedBox(width: 6),
                 RollingText(
                   text: _degrees(w.temperatureCelsius),
                   value: w.temperatureCelsius.round(),
-                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700, height: 1.0),
+                  style: DashType.heroStat.copyWith(height: 1.0),
                 ),
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
                     weatherConditionFor(w.weatherCode),
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
+                    style: DashType.title.copyWith(color: DashColors.textPrimary.withValues(alpha: 0.9)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -940,14 +981,23 @@ class _WeatherCard extends StatelessWidget {
               ],
             ),
           ),
-          _line(feels, const TextStyle(color: _secondaryText, fontSize: 11)),
-          _line(
-            'Humidity ${w.humidityPercent.round()}% · UV ${w.uvIndex.round()}',
-            const TextStyle(color: _mutedText, fontSize: 11),
-          ),
-          _line(
-            'Wind ${w.windSpeedKmh.round()} km/h ${weatherCompassDirection(w.windDirectionDegrees)}',
-            const TextStyle(color: _mutedText, fontSize: 11),
+          const Spacer(),
+          _line(feels, DashType.body.copyWith(color: DashColors.textSecondary), height: 14),
+          const SizedBox(height: 3),
+          SizedBox(
+            height: 14,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '$stats · $wind',
+                  style: DashType.caption.copyWith(color: DashColors.textMuted, height: 1.0),
+                  maxLines: 1,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -955,6 +1005,8 @@ class _WeatherCard extends StatelessWidget {
   }
 }
 
+/// Battery with the next alarm underneath. A Mac with no battery gets a
+/// dedicated alarm card instead.
 class _BatteryAlarmCard extends StatelessWidget {
   const _BatteryAlarmCard({required this.battery, required this.alarm});
 
@@ -964,47 +1016,120 @@ class _BatteryAlarmCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b = battery;
+    final radius = dashboardCorners(topRight: true);
+    if (b == null) return _DesktopAlarmCard(alarm: alarm, radius: radius);
+    final color = _batteryColor(b);
+    final stateColor = b.isCharging ? DashColors.charging : (color == Colors.white ? null : color);
     return _Card(
-      width: 136,
-      height: 66,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      width: 146,
+      height: 74,
+      borderRadius: radius,
+      ambient: stateColor,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (b != null) ...[
-            SizedBox(
-              height: 16,
-              child: Row(
-                children: [
-                  RollingText(
-                    text: '${b.percentageRounded}%',
-                    value: b.percentageRounded,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
+          SizedBox(
+            height: 22,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                RollingText(
+                  text: '${b.percentageRounded}%',
+                  value: b.percentageRounded,
+                  style: DashType.cardStat.copyWith(color: stateColor ?? DashColors.textPrimary, height: 1.0),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       batteryStatusLine(b),
-                      style: TextStyle(
-                        color: b.isCharging ? _good : _secondaryText,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
+                      style: DashType.caption.copyWith(
+                        color: b.isCharging ? DashColors.charging : DashColors.textPrimary.withValues(alpha: 0.85),
+                        fontSize: 12,
                       ),
+                      maxLines: 1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _ProgressBar(
+            fraction: b.percentage,
+            color: color == Colors.white ? DashColors.textPrimary : color,
+            charging: b.isCharging,
+          ),
+          Container(height: 1, color: Colors.white.withValues(alpha: 0.07)),
+          _AlarmRow(alarm: alarm),
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopAlarmCard extends StatelessWidget {
+  const _DesktopAlarmCard({required this.alarm, required this.radius});
+
+  final ClockAlarm? alarm;
+  final BorderRadius radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = alarm;
+    return _Card(
+      width: 146,
+      height: 74,
+      borderRadius: radius,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: a == null
+          ? const Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.alarm_off, size: 14, color: DashColors.textMuted),
+                  SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'No alarm set',
+                      style: TextStyle(color: DashColors.textMuted, fontSize: 11.5),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
+            )
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.alarm, size: 15, color: DashColors.sun),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        a.formattedTime(),
+                        style: DashType.cardStat,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  a.title.isEmpty || a.title == 'Alarm' ? 'Alarm' : a.title,
+                  style: DashType.body.copyWith(color: DashColors.textSecondary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
-            _ProgressBar(fraction: b.percentage, color: _batteryColor(b)),
-            Container(height: 1, color: Colors.white.withValues(alpha: 0.07)),
-          ] else
-            const SizedBox(height: 0),
-          _AlarmRow(alarm: alarm),
-        ],
-      ),
     );
   }
 }
@@ -1021,16 +1146,16 @@ class _AlarmRow extends StatelessWidget {
         ? 'No alarm set'
         : (a.title.isEmpty || a.title == 'Alarm' ? a.formattedTime() : '${a.formattedTime()} · ${a.title}');
     return SizedBox(
-      height: 13,
+      height: 15,
       child: Row(
         children: [
-          Icon(Icons.alarm, size: 11, color: a == null ? _mutedText : _alarmYellow),
+          Icon(Icons.alarm, size: 11, color: a == null ? DashColors.textMuted : DashColors.sun),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
               label,
               style: TextStyle(
-                color: a == null ? _mutedText : _secondaryText,
+                color: a == null ? DashColors.textMuted : DashColors.textPrimary.withValues(alpha: 0.9),
                 fontSize: 11,
                 fontWeight: FontWeight.w500,
               ),
@@ -1045,24 +1170,58 @@ class _AlarmRow extends StatelessWidget {
 }
 
 class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({required this.fraction, required this.color});
+  const _ProgressBar({required this.fraction, required this.color, this.charging = false});
 
   final double fraction;
   final Color color;
 
+  /// Draws a small bolt at the end of the fill that rides along as the level
+  /// rises, over a gap cut in the track.
+  final bool charging;
+
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(2),
-        child: SizedBox(
-          height: 4,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(end: fraction.clamp(0.0, 1.0)),
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOutCubic,
-            builder: (context, v, _) =>
-                LinearProgressIndicator(value: v, color: color, backgroundColor: Colors.white.withValues(alpha: 0.14)),
+      child: SizedBox(
+        height: 4,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: fraction.clamp(0.0, 1.0)),
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          builder: (context, v, _) => LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              const boltWidth = 12.0;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        value: v,
+                        color: color,
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                  ),
+                  if (charging)
+                    Positioned(
+                      key: const ValueKey('charging-bolt'),
+                      left: (width * v - boltWidth / 2).clamp(0.0, math.max(0.0, width - boltWidth)),
+                      top: -4,
+                      child: Container(
+                        width: boltWidth,
+                        height: 12,
+                        alignment: Alignment.center,
+                        // The card's own fill, so the bolt sits in a gap in the bar.
+                        decoration: BoxDecoration(color: DashColors.card, borderRadius: BorderRadius.circular(3)),
+                        child: Icon(Icons.bolt, size: 11, color: color),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1083,31 +1242,42 @@ class _WiFiCard extends StatelessWidget {
     final String detail;
     if (w == null) {
       status = 'Wi-Fi';
-      statusColor = _mutedText;
+      statusColor = DashColors.textMuted;
       detail = 'Not available';
     } else if (w.connected) {
       status = 'Connected';
-      statusColor = _good;
+      statusColor = DashColors.charging;
       detail = w.name;
     } else {
       status = 'Disconnected';
-      statusColor = _bad;
+      statusColor = DashColors.critical;
       detail = 'No network';
     }
+    final connected = w != null && w.connected;
     return _Card(
-      width: 122,
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      width: 132,
+      height: 44,
+      borderRadius: dashboardCorners(bottomLeft: true),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            height: 13,
+            height: 14,
             child: Row(
               children: [
-                Icon(w != null && !w.connected ? Icons.wifi_off : Icons.wifi, size: 12, color: statusColor),
-                const SizedBox(width: 4),
+                if (connected)
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(right: 5),
+                    decoration: const BoxDecoration(color: DashColors.charging, shape: BoxShape.circle),
+                  )
+                else ...[
+                  Icon(w != null ? Icons.wifi_off : Icons.wifi, size: 12, color: statusColor),
+                  const SizedBox(width: 5),
+                ],
                 Flexible(
                   child: Text(
                     status,
@@ -1121,12 +1291,8 @@ class _WiFiCard extends StatelessWidget {
           ),
           _line(
             detail,
-            TextStyle(
-              color: w != null && w.connected ? Colors.white : _mutedText,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-            height: 14,
+            connected ? DashType.title : DashType.caption.copyWith(color: DashColors.textSecondary, fontSize: 11.5),
+            height: 16,
           ),
         ],
       ),
@@ -1143,16 +1309,16 @@ class _BluetoothCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final Widget content;
     if (devices.isEmpty) {
-      content = const Align(
-        alignment: Alignment.centerLeft,
+      content = const Center(
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.bluetooth, size: 12, color: _mutedText),
-            SizedBox(width: 4),
+            Icon(Icons.bluetooth, size: 12, color: DashColors.textMuted),
+            SizedBox(width: 5),
             Flexible(
               child: Text(
                 'No Bluetooth devices',
-                style: TextStyle(color: _mutedText, fontSize: 11),
+                style: TextStyle(color: DashColors.textMuted, fontSize: 11.5),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1162,63 +1328,61 @@ class _BluetoothCard extends StatelessWidget {
       );
     } else {
       final shown = devices.take(2).toList();
-      final extra = devices.length > 2 ? devices.length - 1 : 0;
-      content = Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+      final more = devices.length > 2 ? devices.length - 2 : 0;
+      TextStyle pct(BluetoothDeviceBattery d) => TextStyle(
+        color: d.batteryPercent <= batteryLowPercent ? DashColors.warning : DashColors.textSecondary,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+      content = Row(
         children: [
-          _deviceRow(shown.first),
-          if (shown.length > 1)
-            extra > 0
-                ? SizedBox(
-                    height: 14,
+          const Icon(Icons.bluetooth, size: 13, color: DashColors.bluetooth),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final d in shown)
+                  SizedBox(
+                    height: 17,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text('+$extra more', style: const TextStyle(color: _mutedText, fontSize: 11)),
+                      child: Text(d.name, style: DashType.body, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
-                  )
-                : _deviceRow(shown[1]),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 0; i < shown.length; i++)
+                SizedBox(
+                  height: 17,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      '${shown[i].batteryPercent}%${i == shown.length - 1 && more > 0 ? ' · +$more' : ''}',
+                      style: pct(shown[i]),
+                      maxLines: 1,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       );
     }
     return _Card(
-      width: 208,
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      width: 210,
+      height: 44,
+      borderRadius: dashboardCorners(bottomRight: true),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       child: content,
-    );
-  }
-
-  Widget _deviceRow(BluetoothDeviceBattery device) {
-    return SizedBox(
-      height: 14,
-      child: Row(
-        children: [
-          const Icon(Icons.bluetooth, size: 12, color: _bluetoothBlue),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Text(
-              device.name,
-              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            decoration: BoxDecoration(color: _chipFill, borderRadius: BorderRadius.circular(7)),
-            child: Text(
-              '${device.batteryPercent}%',
-              style: const TextStyle(
-                color: _secondaryText,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

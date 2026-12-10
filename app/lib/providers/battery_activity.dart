@@ -17,9 +17,15 @@ Activity buildBatteryActivity(BatterySnapshot snapshot) {
   );
 }
 
+/// At or below this the Mac's battery counts as low (orange on the dashboard).
+const int batteryLowPercent = 20;
+
+/// At or below this it counts as critical (red on the dashboard).
+const int batteryCriticalPercent = 15;
+
 IconData _iconFor(BatterySnapshot snapshot) {
   if (snapshot.isCharging) return Icons.battery_charging_full;
-  if (snapshot.percentageRounded <= 10) return Icons.battery_alert;
+  if (snapshot.percentageRounded <= batteryCriticalPercent) return Icons.battery_alert;
   return Icons.battery_full;
 }
 

@@ -5,17 +5,67 @@ import 'clock_awareness_provider.dart';
 import 'download_provider.dart';
 import 'now_playing_provider.dart';
 
-/// How tall a task tile is inside the expanded dashboard's 336-px-wide canvas.
-/// [full] is a lone task with the header strip above it (86 px); [primary] is
-/// the main tile when a second task shares the card (48 px); [secondary] is the
-/// slim row beneath it (34 px).
+/// How tall a task tile is inside the expanded dashboard's 348-px-wide canvas.
+/// [full] is a lone task with the header strip above it (98 px); [primary] is
+/// the main tile when a second task shares the card (52 px); [secondary] is the
+/// slim row beneath it (40 px).
 enum TileSize {
-  full(86),
-  primary(48),
-  secondary(34);
+  full(98),
+  primary(52),
+  secondary(40);
 
   const TileSize(this.height);
   final double height;
+}
+
+/// The pill's own corners are 24 px and the dashboard sits 6 px inside them, so
+/// a card that touches one of the pill's corners is rounded to 18 px there (24
+/// minus the 6 px margin) — that keeps the black border the same width all the
+/// way round. Every other card corner is the plain [dashboardCardRadius].
+const double dashboardCardRadius = 10;
+const double dashboardCornerRadius = 18;
+
+BorderRadius dashboardCorners({
+  double base = dashboardCardRadius,
+  bool topLeft = false,
+  bool topRight = false,
+  bool bottomLeft = false,
+  bool bottomRight = false,
+}) {
+  Radius r(bool corner) => Radius.circular(corner ? dashboardCornerRadius : base);
+  return BorderRadius.only(
+    topLeft: r(topLeft),
+    topRight: r(topRight),
+    bottomLeft: r(bottomLeft),
+    bottomRight: r(bottomRight),
+  );
+}
+
+/// Which of the pill's corners a tile sits in; the deck sets it, tiles read it
+/// for their corner radii.
+class TileCorners extends InheritedWidget {
+  const TileCorners({super.key, this.bottomLeft = false, this.bottomRight = false, required super.child});
+
+  final bool bottomLeft;
+  final bool bottomRight;
+
+  /// Radii for the tile under [context]: [base] everywhere except the corners
+  /// it shares with the pill. [inset] shrinks them for an inner clip.
+  static BorderRadius of(BuildContext context, {double base = dashboardCardRadius, double inset = 0}) {
+    final c = context.dependOnInheritedWidgetOfExactType<TileCorners>();
+    final r = dashboardCorners(base: base, bottomLeft: c?.bottomLeft ?? false, bottomRight: c?.bottomRight ?? false);
+    if (inset == 0) return r;
+    Radius shrink(Radius v) => Radius.circular(v.x - inset);
+    return BorderRadius.only(
+      topLeft: shrink(r.topLeft),
+      topRight: shrink(r.topRight),
+      bottomLeft: shrink(r.bottomLeft),
+      bottomRight: shrink(r.bottomRight),
+    );
+  }
+
+  @override
+  bool updateShouldNotify(TileCorners old) => bottomLeft != old.bottomLeft || bottomRight != old.bottomRight;
 }
 
 enum DashboardTaskKind { nowPlaying, download, downloadDone, timer, stopwatch }
@@ -173,8 +223,9 @@ class DashboardActions {
   final void Function(DownloadDoneTask task) onDownloadDoneDismiss;
 
   /// A tile was clicked anywhere that isn't one of its buttons: the shell
-  /// opens that task's own expanded card. [tile] is the tile's rectangle
-  /// inside the dashboard canvas.
+  /// opens that task's own expanded card.
+  /// [tile] is the tile's rectangle inside the 348 × 124 canvas, so the card
+  /// it opens can grow out of that spot.
   final void Function(DashboardTask task, Rect tile) onTaskTap;
 
   static final DashboardActions none = DashboardActions(

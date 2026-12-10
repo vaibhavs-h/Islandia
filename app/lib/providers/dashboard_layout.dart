@@ -48,14 +48,14 @@ class ExpandedLayout {
   final SwitcherPlacement? switcher;
 }
 
-/// The canvas inside the pill's 12 px padding.
-const double dashboardCanvasWidth = 336;
-const double dashboardCanvasHeight = 112;
+/// The canvas inside the pill's 6 px padding.
+const double dashboardCanvasWidth = 348;
+const double dashboardCanvasHeight = 124;
 const double dashboardHeaderHeight = 20;
 const double _primaryTop = 26;
-const double _secondaryTop = 78;
+const double _secondaryTop = 84;
 const double _switcherWidth = 64;
-const double _switcherGap = 4;
+const double _switcherGap = 6;
 
 /// How many tasks beyond the primary one can be paged through; anything past
 /// that is only counted ("+N") — nothing in the app produces that many at once.
@@ -63,7 +63,7 @@ const int maxQueuedTasks = 6;
 
 /// Places [sorted] tasks (most important first, see [sortTasks]) for the
 /// expanded 360 × 136 card. Never changes the card's size: one task fills the
-/// space under the strip; two split it (48 + 34 px); three or more keep the
+/// space under the strip; two split it (52 + 40 px); three or more keep the
 /// top two in view and put the rest behind a pager, [page] choosing which of
 /// them shows in the second slot.
 ExpandedLayout layoutExpanded(List<DashboardTask> sorted, {int page = 0}) {
@@ -75,7 +75,7 @@ ExpandedLayout layoutExpanded(List<DashboardTask> sorted, {int page = 0}) {
       tiles: [
         TilePlacement(
           sorted.first,
-          const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth, 34),
+          const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth, 40),
           TileSize.secondary,
         ),
       ],
@@ -86,18 +86,18 @@ ExpandedLayout layoutExpanded(List<DashboardTask> sorted, {int page = 0}) {
   if (sorted.length == 1) {
     return ExpandedLayout(
       mode: DashboardMode.tasks,
-      tiles: [TilePlacement(first, const Rect.fromLTWH(0, _primaryTop, dashboardCanvasWidth, 86), TileSize.full)],
+      tiles: [TilePlacement(first, const Rect.fromLTWH(0, _primaryTop, dashboardCanvasWidth, 98), TileSize.full)],
     );
   }
 
-  final primary = TilePlacement(first, const Rect.fromLTWH(0, _primaryTop, dashboardCanvasWidth, 48), TileSize.primary);
+  final primary = TilePlacement(first, const Rect.fromLTWH(0, _primaryTop, dashboardCanvasWidth, 52), TileSize.primary);
   final queue = sorted.skip(1).take(maxQueuedTasks).toList();
   if (sorted.length == 2) {
     return ExpandedLayout(
       mode: DashboardMode.tasks,
       tiles: [
         primary,
-        TilePlacement(queue.first, const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth, 34), TileSize.secondary),
+        TilePlacement(queue.first, const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth, 40), TileSize.secondary),
       ],
     );
   }
@@ -110,12 +110,12 @@ ExpandedLayout layoutExpanded(List<DashboardTask> sorted, {int page = 0}) {
       primary,
       TilePlacement(
         queue[index],
-        const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth - _switcherWidth - _switcherGap, 34),
+        const Rect.fromLTWH(0, _secondaryTop, dashboardCanvasWidth - _switcherWidth - _switcherGap, 40),
         TileSize.secondary,
       ),
     ],
     switcher: SwitcherPlacement(
-      rect: const Rect.fromLTWH(dashboardCanvasWidth - _switcherWidth, _secondaryTop, _switcherWidth, 34),
+      rect: const Rect.fromLTWH(dashboardCanvasWidth - _switcherWidth, _secondaryTop, _switcherWidth, 40),
       hiddenCount: queue.length - 1 + overflow,
       next: queue[(index + 1) % queue.length],
       pageIndex: index,
@@ -135,8 +135,8 @@ class CollapsedLayout {
   final DashboardTask? primary;
   final List<DashboardTask> chips;
 
-  /// Shown as a "+N" badge in place of a second chip when there are more
-  /// tasks than chips.
+  /// Shown as a "+N" badge after the two chips when there are more tasks
+  /// than chips.
   final int moreCount;
 
   /// The idle row's Now Playing chip (only when [primary] is null).
@@ -144,10 +144,13 @@ class CollapsedLayout {
 
   bool get isIdleRow => primary == null;
 
-  /// The primary slot's width: all 225 px alone, 174 beside one chip, 146
-  /// beside two.
-  double get primaryWidth =>
-      chips.isEmpty && moreCount == 0 ? 225 : (chips.length + (moreCount > 0 ? 1 : 0) >= 2 ? 146 : 174);
+  /// The primary slot's width: all 229 px alone, 184 beside one chip, 156
+  /// beside two, 128 beside two chips and a "+N".
+  double get primaryWidth {
+    if (chips.isEmpty && moreCount == 0) return 229;
+    if (moreCount > 0) return 128;
+    return chips.length >= 2 ? 156 : 184;
+  }
 }
 
 CollapsedLayout layoutCollapsed(List<DashboardTask> sorted) {
@@ -158,5 +161,5 @@ CollapsedLayout layoutCollapsed(List<DashboardTask> sorted) {
   }
   final others = sorted.skip(1).toList();
   if (others.length <= 2) return CollapsedLayout(primary: first, chips: others);
-  return CollapsedLayout(primary: first, chips: [others.first], moreCount: others.length - 1);
+  return CollapsedLayout(primary: first, chips: others.take(2).toList(), moreCount: others.length - 2);
 }

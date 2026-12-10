@@ -98,10 +98,13 @@ void main() {
   }
 
   group('collapsed with tasks', () {
+    setUp(() => dashboardClockNow = () => DateTime(2026, 12, 10, 9, 5));
+    tearDown(() => dashboardClockNow = DateTime.now);
+
     testWidgets('music alone keeps the stats row and adds a 40 x 24 chip', (tester) async {
       await collapsed(tester, _data([_music()]));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('13°'), findsOneWidget, reason: 'the weather stays: music is ambient');
+      expect(find.text('09:05'), findsOneWidget, reason: 'the clock stays: music is ambient');
       expect(find.text('84%'), findsOneWidget);
       final chip = find.bySemanticsLabel('Now playing: Blinding Lights');
       expect(chip, findsOneWidget);
@@ -110,11 +113,11 @@ void main() {
       await teardown(tester);
     });
 
-    testWidgets('a timer takes over the row; the weather steps aside', (tester) async {
+    testWidgets('a timer takes over the row; the clock steps aside', (tester) async {
       await collapsed(tester, _data([_timer('Pasta')]));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Pasta'), findsOneWidget);
-      expect(find.text('13°'), findsNothing);
+      expect(find.text('09:05'), findsNothing);
       expect(tester.takeException(), isNull);
       await teardown(tester);
     });
@@ -132,7 +135,7 @@ void main() {
 
       await collapsed(tester, _data([_timer('Pasta'), _download('a.zip'), _stopwatch(), _music()]));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('+2'), findsOneWidget);
+      expect(find.text('+1'), findsOneWidget, reason: 'two chips plus a +1 for the fourth task');
       expect(tester.takeException(), isNull);
       await teardown(tester);
     });
@@ -184,7 +187,7 @@ void main() {
     testWidgets('music alone keeps the full stats and adds a Now Playing row', (tester) async {
       await expanded(tester, _data([_music()]));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Humidity 45% · UV 3'), findsOneWidget, reason: 'the stats stay readable');
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsOneWidget, reason: 'the stats stay readable');
       expect(find.textContaining('Blinding Lights', findRichText: true), findsWidgets);
       expect(find.bySemanticsLabel('Play'), findsNothing);
       expect(find.bySemanticsLabel('Pause'), findsOneWidget);
@@ -196,7 +199,7 @@ void main() {
       await expanded(tester, _data([_download('Holiday-Photos.zip')]));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Holiday-Photos.zip'), findsOneWidget);
-      expect(find.text('Humidity 45% · UV 3'), findsNothing);
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsNothing);
       expect(find.text('13°'), findsOneWidget, reason: 'the strip keeps the weather in view');
       expect(find.text('Airtel'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -252,16 +255,16 @@ void main() {
     testWidgets('a task starting while open slides in; going back to none restores the stats', (tester) async {
       await expanded(tester, _data(const []));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Humidity 45% · UV 3'), findsOneWidget);
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsOneWidget);
 
       await expanded(tester, _data([_download('a.zip')]));
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('a.zip'), findsOneWidget);
-      expect(find.text('Humidity 45% · UV 3'), findsNothing);
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsNothing);
 
       await expanded(tester, _data(const []));
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('Humidity 45% · UV 3'), findsOneWidget);
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsOneWidget);
       expect(find.text('a.zip'), findsNothing);
       expect(tester.takeException(), isNull);
       await teardown(tester);

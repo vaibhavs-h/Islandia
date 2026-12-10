@@ -64,9 +64,23 @@ void main() {
   });
 
   group('collapsed', () {
-    testWidgets('shows weather on the left and Wi-Fi, Bluetooth and battery on the right', (tester) async {
+    setUp(() => dashboardClockNow = () => DateTime(2026, 12, 10, 9, 5, 20));
+    tearDown(() => dashboardClockNow = DateTime.now);
+
+    testWidgets('the clock rolls over to the next minute and pads midnight', (tester) async {
+      var now = DateTime(2026, 12, 10, 23, 59, 30);
+      dashboardClockNow = () => now;
       await collapsed(tester, _full());
-      expect(find.text('13°'), findsOneWidget);
+      expect(find.text('23:59'), findsOneWidget);
+      now = DateTime(2026, 12, 11, 0, 0, 1);
+      await tester.pump(const Duration(seconds: 31));
+      expect(find.text('00:00'), findsOneWidget);
+    });
+
+    testWidgets('shows the 24-hour time on the left and Wi-Fi, Bluetooth and battery on the right', (tester) async {
+      await collapsed(tester, _full());
+      expect(find.text('09:05'), findsOneWidget);
+      expect(find.text('13°'), findsNothing, reason: 'the weather lives in the expanded view');
       expect(find.byIcon(Icons.wifi), findsOneWidget);
       expect(find.byIcon(Icons.bluetooth), findsOneWidget);
       expect(find.text('62%'), findsOneWidget, reason: 'the lowest-battery device is the one surfaced');
@@ -80,9 +94,13 @@ void main() {
       expect(tester.widget<Text>(find.text('84%')).style!.color, const Color(0xFF30D158));
     });
 
-    testWidgets('low battery is orange at 20% or less and red at 10% or less', (tester) async {
+    testWidgets('low battery is orange at 20% or less and red at 15% or less', (tester) async {
       await collapsed(tester, _full().copyWith(battery: _battery(pct: 0.18)));
       expect(tester.widget<Text>(find.text('18%')).style!.color, const Color(0xFFFF9F0A));
+      await collapsed(tester, _full().copyWith(battery: _battery(pct: 0.16)));
+      expect(tester.widget<Text>(find.text('16%')).style!.color, const Color(0xFFFF9F0A), reason: '16% is still only low');
+      await collapsed(tester, _full().copyWith(battery: _battery(pct: 0.15)));
+      expect(tester.widget<Text>(find.text('15%')).style!.color, const Color(0xFFFF453A), reason: '15% is critical');
       await collapsed(tester, _full().copyWith(battery: _battery(pct: 0.08)));
       expect(tester.widget<Text>(find.text('8%')).style!.color, const Color(0xFFFF453A));
     });
@@ -114,7 +132,7 @@ void main() {
       await collapsed(tester, _full());
       expect(
         find.bySemanticsLabel(
-          RegExp(r'13 degrees, Cloudy.*Wi-Fi Airtel_geri_42.*Bluetooth MX Master 3 62 percent.*Battery 84 percent'),
+          RegExp(r'09:05.*Wi-Fi Airtel_geri_42.*Bluetooth MX Master 3 62 percent.*Battery 84 percent'),
         ),
         findsOneWidget,
       );
@@ -141,8 +159,7 @@ void main() {
       expect(find.text('13°'), findsOneWidget);
       expect(find.text('Cloudy'), findsOneWidget);
       expect(find.text('Feels 11° · Preet Vihar'), findsOneWidget);
-      expect(find.text('Humidity 45% · UV 3'), findsOneWidget);
-      expect(find.text('Wind 7 km/h NW'), findsOneWidget);
+      expect(find.text('45% · UV 3 · 7 km/h NW'), findsOneWidget);
       expect(find.text('84%'), findsOneWidget);
       expect(find.text('On battery'), findsOneWidget);
       expect(find.text('7:30 AM · Wake'), findsOneWidget);
@@ -155,13 +172,13 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the cards add up to exactly the 336 x 112 inner canvas', (tester) async {
+    testWidgets('the cards add up to exactly the 348 x 124 inner canvas', (tester) async {
       await expanded(tester, _full());
       final column = tester.getRect(find.byType(Column).first);
-      // Padding 12 on every side of a 360 x 136 pill.
-      expect(column.left, closeTo(12 + tester.getTopLeft(find.byType(SizedBox).first).dx, 0.01));
-      expect(column.width, closeTo(336, 0.01));
-      expect(column.height, closeTo(112, 0.01));
+      // Padding 6 on every side of a 360 x 136 pill.
+      expect(column.left, closeTo(6 + tester.getTopLeft(find.byType(SizedBox).first).dx, 0.01));
+      expect(column.width, closeTo(348, 0.01));
+      expect(column.height, closeTo(124, 0.01));
     });
 
     testWidgets('charging shows in green and the bar fills to the level', (tester) async {
@@ -169,6 +186,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.widget<Text>(find.text('Charging')).style!.color, const Color(0xFF30D158));
       expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(0.5, 0.01));
+    });
+
+    testWidgets('while charging a bolt rides the end of the battery bar as the level rises', (tester) async {
+      await expanded(tester, _full().copyWith(battery: _battery(pct: 0.3, charging: true)));
+      await tester.pump(const Duration(milliseconds: 400));
+      final bolt = find.byKey(const ValueKey('charging-bolt'));
+      expect(bolt, findsOneWidget);
+      final low = tester.getCenter(bolt).dx;
+      await expanded(tester, _full().copyWith(battery: _battery(pct: 0.8, charging: true)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(tester.getCenter(bolt).dx, greaterThan(low + 20), reason: 'the bolt moves with the level');
+      await expanded(tester, _full().copyWith(battery: _battery(pct: 0.8)));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('charging-bolt')), findsNothing, reason: 'no bolt when not charging');
     });
 
     testWidgets('disconnected Wi-Fi reads Disconnected, with no network name', (tester) async {
@@ -187,7 +218,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('three Bluetooth devices show two rows, the second as "+N more"', (tester) async {
+    testWidgets('three Bluetooth devices show two rows, the second ending in "· +N"', (tester) async {
       await expanded(
         tester,
         _full().copyWith(
@@ -199,8 +230,9 @@ void main() {
         ),
       );
       expect(find.text('Mouse'), findsOneWidget);
-      expect(find.text('+2 more'), findsOneWidget);
-      expect(find.text('Keys'), findsNothing);
+      expect(find.text('Keys'), findsOneWidget);
+      expect(find.text('50% · +1'), findsOneWidget);
+      expect(find.text('Pods'), findsNothing);
     });
 
     testWidgets('an alarm without a custom name shows just its time', (tester) async {

@@ -69,36 +69,36 @@ void main() {
       expect(layoutExpanded(const []).mode, DashboardMode.idle);
     });
 
-    test('music alone keeps the stats and adds a 34 px row pinned at y = 78', () {
+    test('music alone keeps the stats and adds a 40 px row pinned at y = 84', () {
       final l = layoutExpanded([_np()]);
       expect(l.mode, DashboardMode.nowPlayingOnly);
-      expect(l.tiles.single.rect, const Rect.fromLTWH(0, 78, 336, 34));
+      expect(l.tiles.single.rect, const Rect.fromLTWH(0, 84, 348, 40));
       expect(l.tiles.single.size, TileSize.secondary);
     });
 
-    test('one time-bound task fills the space under the strip (86 px)', () {
+    test('one time-bound task fills the space under the strip (98 px)', () {
       final l = layoutExpanded([_dl('a')]);
       expect(l.mode, DashboardMode.tasks);
-      expect(l.tiles.single.rect, const Rect.fromLTWH(0, 26, 336, 86));
+      expect(l.tiles.single.rect, const Rect.fromLTWH(0, 26, 348, 98));
       expect(l.tiles.single.size, TileSize.full);
     });
 
-    test('two tasks split 48 + 34 and add up to the 112 px canvas', () {
+    test('two tasks split 52 + 40 (6 px apart) and add up to the 124 px canvas', () {
       final l = layoutExpanded([_dl('a'), _np()]);
-      expect(l.tiles[0].rect, const Rect.fromLTWH(0, 26, 336, 48));
-      expect(l.tiles[1].rect, const Rect.fromLTWH(0, 78, 336, 34));
+      expect(l.tiles[0].rect, const Rect.fromLTWH(0, 26, 348, 52));
+      expect(l.tiles[1].rect, const Rect.fromLTWH(0, 84, 348, 40));
       expect(l.tiles[1].rect.bottom, dashboardCanvasHeight);
       expect(l.switcher, isNull);
-      // strip 20 + gap 6 + 48 + gap 4 + 34 = 112
-      expect(20 + 6 + 48 + 4 + 34, dashboardCanvasHeight);
+      // strip 20 + gap 6 + 52 + gap 6 + 40 = 124
+      expect(20 + 6 + 52 + 6 + 40, dashboardCanvasHeight);
     });
 
     test('three tasks keep two in view and put a 64 px switcher beside the second', () {
       final l = layoutExpanded([_timer('t', const Duration(seconds: 30)), _dl('a'), _np()]);
-      expect(l.tiles[1].rect, const Rect.fromLTWH(0, 78, 268, 34));
-      expect(l.switcher!.rect, const Rect.fromLTWH(272, 78, 64, 34));
+      expect(l.tiles[1].rect, const Rect.fromLTWH(0, 84, 278, 40));
+      expect(l.switcher!.rect, const Rect.fromLTWH(284, 84, 64, 40));
       expect(l.switcher!.hiddenCount, 1);
-      expect(268 + 4 + 64, dashboardCanvasWidth);
+      expect(278 + 6 + 64, dashboardCanvasWidth);
     });
 
     test('paging cycles the second slot through the queue and wraps', () {
@@ -125,31 +125,31 @@ void main() {
       expect(l.ambientNowPlaying, isNotNull);
     });
 
-    test('one time-bound task takes the whole 225 px row', () {
+    test('one time-bound task takes the whole 229 px row', () {
       final l = layoutCollapsed([_timer('t', const Duration(minutes: 5))]);
       expect(l.primary!.id, 'timer:t');
       expect(l.chips, isEmpty);
-      expect(l.primaryWidth, 225);
+      expect(l.primaryWidth, 229);
     });
 
-    test('a second task is a chip and the primary narrows to 174', () {
+    test('a second task is a chip and the primary narrows to 184', () {
       final l = layoutCollapsed([_dl('a'), _np()]);
       expect(l.chips.length, 1);
-      expect(l.primaryWidth, 174);
+      expect(l.primaryWidth, 184);
     });
 
-    test('three tasks: two chips, primary 146', () {
+    test('three tasks: two chips, primary 156', () {
       final l = layoutCollapsed([_dl('a'), _sw(), _np()]);
       expect(l.chips.length, 2);
       expect(l.moreCount, 0);
-      expect(l.primaryWidth, 146);
+      expect(l.primaryWidth, 156);
     });
 
-    test('four or more: one chip and a +N count (never more than two slots)', () {
+    test('four or more: two chips and a +N count (the primary narrows to 128)', () {
       final l = layoutCollapsed(sortTasks([_dl('a'), _dl('b', minute: 1), _sw(), _np()]));
-      expect(l.chips.length, 1);
-      expect(l.moreCount, 2);
-      expect(l.primaryWidth, 146);
+      expect(l.chips.length, 2);
+      expect(l.moreCount, 1);
+      expect(l.primaryWidth, 128);
     });
   });
 }
