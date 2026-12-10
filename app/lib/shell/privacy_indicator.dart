@@ -16,7 +16,7 @@ class PrivacyIndicatorController {
   /// How long the full text banner stays up before receding to the small
   /// dot — shared by the mic, camera and screen-capture indicators (none of
   /// them override it).
-  static const Duration defaultProminentDuration = Duration(seconds: 3);
+  static const Duration defaultProminentDuration = Duration(seconds: 5);
 
   PrivacyIndicatorController({
     required this.activityId,

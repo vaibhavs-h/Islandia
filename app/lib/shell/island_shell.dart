@@ -1003,7 +1003,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// "Show in Finder" was clicked: the tile has done its job.
   void _dismissDone(DownloadDoneTask task) => _removeDone(task.key);
 
-  void _onStackChanged() => setState(() {});
+  void _onStackChanged() {
+    setState(() {});
+    // A glance-only pill (mic/camera/screen indicator) has no expanded view:
+    // if one takes over while the island is open, fold back to the normal
+    // size. When its banner times out the island shows whatever is underneath,
+    // collapsed.
+    if (_stack.top?.expandable == false &&
+        (_state == LifecycleState.expanded || _state == LifecycleState.interactive)) {
+      _collapse();
+    }
+  }
 
   void _handleScreenChange(NotchGeometry screen) {
     setState(() => _screen = screen);
@@ -1058,6 +1068,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // ShelfChannel.swift).
     final topPriority = _stack.top?.priority;
     if (topPriority == ActivityPriority.shelf) return;
+    if (_stack.top?.expandable == false) return;
     if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) {
       _expand();
     }
@@ -1067,6 +1078,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// _handleHoverEnter's Shelf-only hover-to-expand case (see its own doc
   /// comment) can trigger the exact same transition without duplicating it.
   void _expand() {
+    if (_stack.top?.expandable == false) return;
     setState(() => _state = LifecycleState.expanded);
     // Expanded is "deliberate enough" to take keyboard focus for its own
     // shortcuts (space, media keys) — .nonactivatingPanel means this still

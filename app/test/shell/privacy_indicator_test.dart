@@ -448,7 +448,7 @@ void main() {
     });
   });
 
-  test('the banner stays up for 3 seconds by default, for mic, camera and screen capture alike', () {
-    expect(PrivacyIndicatorController.defaultProminentDuration, const Duration(seconds: 3));
+  test('the banner stays up for 5 seconds by default, for mic, camera and screen capture alike', () {
+    expect(PrivacyIndicatorController.defaultProminentDuration, const Duration(seconds: 5));
   });
 }

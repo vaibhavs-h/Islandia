@@ -57,12 +57,18 @@ class Activity {
     required this.expandedBuilder,
     this.isTransient = false,
     this.autoDismissAfter,
+    this.expandable = true,
   });
 
   final String id;
   final ActivityPriority priority;
   final ActivityContentBuilder collapsedBuilder;
   final ActivityContentBuilder expandedBuilder;
+
+  /// False for a pill that is only ever a glance (the mic/camera/screen
+  /// indicators): tapping never opens it, and if it takes the surface while
+  /// another activity is expanded the island steps back to its normal size.
+  final bool expandable;
 
   /// Emits once and resolves itself — never queues behind a priority
   /// activity waiting for the surface (§03). A transient activity is
