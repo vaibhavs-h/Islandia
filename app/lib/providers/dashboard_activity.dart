@@ -611,9 +611,27 @@ class DashboardExpanded extends StatefulWidget {
 class _DashboardExpandedState extends State<DashboardExpanded> {
   int _page = 0;
 
+  /// Which way the queue was last paged, for the slide; cleared shortly after
+  /// so an unrelated tile change does not slide sideways.
+  int _pageDirection = 0;
+  Timer? _pageDirectionTimer;
+
   void _turn(int delta) {
-    setState(() => _page += delta);
+    setState(() {
+      _page += delta;
+      _pageDirection = delta.sign;
+    });
+    _pageDirectionTimer?.cancel();
+    _pageDirectionTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _pageDirection = 0);
+    });
     widget.data.actions?.onInteraction();
+  }
+
+  @override
+  void dispose() {
+    _pageDirectionTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -645,6 +663,7 @@ class _DashboardExpandedState extends State<DashboardExpanded> {
                   actions: data.actions ?? DashboardActions.none,
                   onNextPage: () => _turn(1),
                   onPreviousPage: () => _turn(-1),
+                  pageDirection: _pageDirection,
                 ),
               ),
             ],
@@ -1020,53 +1039,126 @@ class _BatteryAlarmCard extends StatelessWidget {
     if (b == null) return _DesktopAlarmCard(alarm: alarm, radius: radius);
     final color = _batteryColor(b);
     final stateColor = b.isCharging ? DashColors.charging : (color == Colors.white ? null : color);
-    return _Card(
-      width: 146,
-      height: 74,
-      borderRadius: radius,
-      ambient: stateColor,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: 22,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                RollingText(
-                  text: '${b.percentageRounded}%',
-                  value: b.percentageRounded,
-                  style: DashType.cardStat.copyWith(color: stateColor ?? DashColors.textPrimary, height: 1.0),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      batteryStatusLine(b),
-                      style: DashType.caption.copyWith(
-                        color: b.isCharging ? DashColors.charging : DashColors.textPrimary.withValues(alpha: 0.85),
-                        fontSize: 12,
+    return _StateBloom(
+      // Plugging in, or crossing into low / critical, blooms the card's rim once.
+      stateKey: b.isCharging
+          ? 'charging'
+          : (b.percentageRounded <= batteryCriticalPercent
+                ? 'critical'
+                : (b.percentageRounded <= batteryLowPercent ? 'low' : 'ok')),
+      color: stateColor ?? DashColors.textPrimary,
+      radius: radius,
+      child: _Card(
+        width: 146,
+        height: 74,
+        borderRadius: radius,
+        ambient: stateColor,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 22,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  RollingText(
+                    text: '${b.percentageRounded}%',
+                    value: b.percentageRounded,
+                    style: DashType.cardStat.copyWith(color: stateColor ?? DashColors.textPrimary, height: 1.0),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        batteryStatusLine(b),
+                        style: DashType.caption.copyWith(
+                          color: b.isCharging ? DashColors.charging : DashColors.textPrimary.withValues(alpha: 0.85),
+                          fontSize: 12,
+                        ),
+                        maxLines: 1,
                       ),
-                      maxLines: 1,
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          _ProgressBar(
+            _ProgressBar(
             fraction: b.percentage,
             color: color == Colors.white ? DashColors.textPrimary : color,
             charging: b.isCharging,
           ),
-          Container(height: 1, color: Colors.white.withValues(alpha: 0.07)),
-          _AlarmRow(alarm: alarm),
-        ],
+            Container(height: 1, color: Colors.white.withValues(alpha: 0.07)),
+            _AlarmRow(alarm: alarm),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Plays one soft rim bloom (0 → 28% → 0 over 320 ms) on [child] whenever
+/// [stateKey] changes after the first build. Never flashes, never repeats.
+class _StateBloom extends StatefulWidget {
+  const _StateBloom({required this.stateKey, required this.color, required this.radius, required this.child});
+
+  final String stateKey;
+  final Color color;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_StateBloom> createState() => _StateBloomState();
+}
+
+class _StateBloomState extends State<_StateBloom> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  @override
+  void didUpdateWidget(covariant _StateBloom old) {
+    super.didUpdateWidget(old);
+    if (old.stateKey != widget.stateKey && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final v = _controller.value;
+                if (v == 0.0 || v == 1.0) return const SizedBox.shrink();
+                // Up quickly, back down gently.
+                final alpha = 0.28 * (v < 0.35 ? v / 0.35 : 1 - (v - 0.35) / 0.65);
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: widget.radius,
+                    border: Border.all(color: widget.color.withValues(alpha: alpha), width: 1.5),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

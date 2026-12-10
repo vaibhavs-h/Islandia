@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../shell/motion.dart';
 import '../shell/motion_widgets.dart';
+import '../shell/spring_curve.dart';
 import 'dashboard_layout.dart';
 import 'dashboard_tasks.dart';
 import 'dashboard_tile_clock.dart';
@@ -49,8 +49,9 @@ Widget buildTaskChip(DashboardTask task, {bool wideNowPlaying = false}) {
 
 /// Lays the expanded card's tiles out inside the 348 × 124 canvas and moves
 /// them between layouts: a tile whose slot changes glides to its new rectangle
-/// (240 ms, the shell's expand curve); a new tile drops in from 8 px above
-/// (220 ms); a removed tile fades and shrinks away (140 ms). The card itself
+/// on a critically damped spring (~280 ms); a new tile drops in from 8 px
+/// above with a touch of scale (a queue page slides in sideways instead); a
+/// removed tile fades and shrinks away (140 ms). The card itself
 /// never changes size, so none of this touches the window.
 class TileDeck extends StatefulWidget {
   const TileDeck({
@@ -59,9 +60,14 @@ class TileDeck extends StatefulWidget {
     required this.actions,
     required this.onNextPage,
     required this.onPreviousPage,
+    this.pageDirection = 0,
   });
 
   final ExpandedLayout layout;
+
+  /// +1 / -1 while the queue is being paged forwards / backwards, else 0: the
+  /// tile changing places in the second slot slides sideways rather than drops.
+  final int pageDirection;
   final DashboardActions actions;
   final VoidCallback onNextPage;
   final VoidCallback onPreviousPage;
@@ -140,7 +146,15 @@ class _TileDeckState extends State<TileDeck> {
                 curve: Curves.easeInCubic,
                 builder: (context, v, child) => Opacity(
                   opacity: v,
-                  child: Transform.scale(scale: 0.95 + 0.05 * v, child: child),
+                  child: Transform.translate(
+                    offset: Offset(
+                      widget.pageDirection != 0 && ghost.placement.size == TileSize.secondary
+                          ? -18.0 * widget.pageDirection * (1 - v)
+                          : 0,
+                      0,
+                    ),
+                    child: Transform.scale(scale: 0.95 + 0.05 * v, child: child),
+                  ),
                 ),
                 child: _TileBody(placement: ghost.placement, actions: widget.actions, stackedMedia: stackedMedia),
               ),
@@ -153,6 +167,9 @@ class _TileDeckState extends State<TileDeck> {
             actions: widget.actions,
             stackedMedia: stackedMedia,
             promotion: _promotions[placement.task.id] ?? 0,
+            enterFrom: widget.pageDirection != 0 && placement == slot2 && switcher != null
+                ? Offset(18.0 * widget.pageDirection, 0)
+                : const Offset(0, -8),
           ),
         // Swiping across the second slot pages the queue, like the switcher.
         if (switcher != null && slot2 != null)
@@ -184,9 +201,13 @@ class _AnimatedTile extends StatelessWidget {
     required this.actions,
     this.promotion = 0,
     this.stackedMedia = false,
+    this.enterFrom = const Offset(0, -8),
   });
 
   final bool stackedMedia;
+
+  /// Where the tile starts from when it first appears, relative to its slot.
+  final Offset enterFrom;
 
   final TilePlacement placement;
   final DashboardActions actions;
@@ -198,8 +219,8 @@ class _AnimatedTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final rect = placement.rect;
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 240),
-      curve: IslandMotion.expansionCurve,
+      duration: const Duration(milliseconds: 280),
+      curve: SpringCurve.glide,
       left: rect.left,
       top: rect.top,
       width: rect.width,
@@ -207,11 +228,14 @@ class _AnimatedTile extends StatelessWidget {
       // Plays once, when the tile first appears.
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0.0, end: 1.0),
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 300),
+        curve: SpringCurve.arrive,
         builder: (context, v, child) => Opacity(
-          opacity: v,
-          child: Transform.translate(offset: Offset(0, -8 * (1 - v)), child: child),
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: enterFrom * (1 - v),
+            child: Transform.scale(scale: 0.96 + 0.04 * v, child: child),
+          ),
         ),
         child: Stack(
           fit: StackFit.expand,

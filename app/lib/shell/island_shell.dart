@@ -40,7 +40,9 @@ import 'island_window_channel.dart';
 import 'motion.dart';
 import 'motion_widgets.dart';
 import 'pill_geometry.dart';
+import 'hold_cue.dart';
 import 'privacy_indicator.dart';
+import 'spring_curve.dart';
 
 /// Which of {Stopwatch, Timer, Now Playing} — if any — currently holds the
 /// shared `clock` tier slot. See [resolveClockTierWinner] for the decision
@@ -226,6 +228,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   static Duration _windowFor(String taskId) => taskId == 'now-playing' ? _musicWindow : _taskWindow;
 
+  /// Where the tile that opened a card sat; see [_focusTask].
+  Rect? _morphFrom;
+  Timer? _morphClear;
+
   /// The task whose own card was opened by clicking its tile on the
   /// dashboard. Its card stays up (whatever its window says) until the island
   /// collapses, which sends it straight back to the dashboard collapsed.
@@ -312,6 +318,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// every entry's key unique regardless of how fast the same id cycles
   /// through, so there's never a collision to crash on.
   String? _lastTopId;
+  ActivityPriority? _lastTopPriority;
+
+  /// Whether the swap in flight covers what was showing (something more
+  /// important arrived), uncovers it (that thing ended), or is a plain swap.
+  _SwapKind _swapKind = _SwapKind.plain;
   int _topIdGeneration = 0;
 
   /// Starts true to match _dotsCompactTransition's own starting value (0,
@@ -371,6 +382,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     }
     _standaloneTimer?.cancel();
     _hoverHoldTimer?.cancel();
+    _morphClear?.cancel();
     super.dispose();
   }
 
@@ -902,6 +914,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// idle time after, then the island collapses straight to the dashboard.
   void _focusTask(DashboardTask task, Rect tile) {
     _focusedTaskId = task.id;
+    // The card grows out of the tile that was clicked (canvas → pill coordinates).
+    _morphFrom = tile.shift(const Offset(6, 6));
+    _morphClear?.cancel();
+    _morphClear = Timer(IslandMotion.activitySwapDuration + const Duration(milliseconds: 80), () => _morphFrom = null);
     if (task is DownloadDoneTask) {
       final done = _latestDownloadComplete;
       if (done != null) _stack.register(done);
@@ -1037,7 +1053,49 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// "Show in Finder" was clicked: the tile has done its job.
   void _dismissDone(DownloadDoneTask task) => _removeDone(task.key);
 
+  /// When the alert on top (if it is one) will age out; see [HoldCue].
+  Activity? _deadlineFor;
+  DateTime? _alertDeadline;
+
+  void _trackAlertDeadline() {
+    final top = _stack.top;
+    if (top != null && top.autoDismissAfter != null) {
+      // Re-registering builds a new Activity, which also restarts the stack's
+      // own timer — so a new object means a fresh deadline.
+      if (!identical(top, _deadlineFor)) {
+        _deadlineFor = top;
+        _alertDeadline = DateTime.now().add(top.autoDismissAfter!);
+      }
+    } else {
+      _deadlineFor = null;
+      _alertDeadline = null;
+    }
+  }
+
+  /// When whatever is on top hands back to what is underneath, if it is on a
+  /// timer (a brief alert or a standalone task card). Null otherwise: the
+  /// dashboard, the Shelf, a ringing alarm, a card opened by clicking a tile.
+  DateTime? _topDeadline(Activity top) {
+    if (top.autoDismissAfter != null) return _alertDeadline;
+    if (_focusedTaskId != null) return null;
+    DateTime? latest(Iterable<MapEntry<String, DateTime>> entries) {
+      DateTime? out;
+      for (final e in entries) {
+        if (out == null || e.value.isAfter(out)) out = e.value;
+      }
+      return out;
+    }
+
+    if (top.id == 'now-playing') return _standaloneExpiry['now-playing'];
+    if (top.id == 'downloads') return latest(_standaloneExpiry.entries.where((e) => e.key.startsWith('download:')));
+    if (top.id.startsWith('clock-awareness')) {
+      return latest(_standaloneExpiry.entries.where((e) => e.key.startsWith('timer:') || e.key == 'stopwatch'));
+    }
+    return null;
+  }
+
   void _onStackChanged() {
+    _trackAlertDeadline();
     setState(() {});
     // The Shelf coming back to the top under a pointer that never left (an
     // alert covering it just ended) opens it, as hovering would have.
@@ -1138,10 +1196,13 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Opening a standalone card's expanded view restarts its window, and an
     // alert's own 3 s.
     _extendStandalone();
-    _restartAlertClock();
+    _restartAlertClock(acknowledge: true);
   }
 
   Timer? _hoverHoldTimer;
+
+  /// Bumped when the view changes under a brief alert; see [_AlertNudge].
+  int _alertNudge = 0;
 
   /// While the pointer rests on the pill nothing on it times out: the
   /// standalone windows and any brief alert start over now and keep starting
@@ -1159,9 +1220,12 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   /// A brief alert (not a privacy banner, which has its own timing) counts
   /// its seconds again whenever the view changes while it is up.
-  void _restartAlertClock() {
+  void _restartAlertClock({bool acknowledge = false}) {
     final top = _stack.top;
-    if (top != null && top.autoDismissAfter != null) _stack.register(top);
+    if (top != null && top.autoDismissAfter != null) {
+      _stack.register(top);
+      if (acknowledge) setState(() => _alertNudge++);
+    }
   }
 
   void _handleOutsideClick() {
@@ -1240,7 +1304,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _releasePausedTimers();
     if (hadFocus) _refreshStandalone();
     _extendStandalone();
-    _restartAlertClock();
+    _restartAlertClock(acknowledge: true);
     setState(() => _state = LifecycleState.collapsing);
     _applyFrame(animated: true, collapsing: true).then((_) {
       if (mounted) setState(() => _state = LifecycleState.collapsed);
@@ -1318,7 +1382,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
               opacity: fades.collapsedOpacity.clamp(0.0, 1.0),
               child: AnimatedSwitcher(
                 duration: IslandMotion.activitySwapDuration,
-                transitionBuilder: _sequentialFadeTransitionBuilder,
+                transitionBuilder: _swapTransitionBuilder,
                 child: KeyedSubtree(
                   key: entryKey,
                   child: _sizedOverlay(top.collapsedBuilder(context, _state), _collapsedSize),
@@ -1333,7 +1397,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
               opacity: fades.expandedOpacity.clamp(0.0, 1.0),
               child: AnimatedSwitcher(
                 duration: IslandMotion.activitySwapDuration,
-                transitionBuilder: _sequentialFadeTransitionBuilder,
+                transitionBuilder: _swapTransitionBuilder,
                 child: KeyedSubtree(
                   key: entryKey,
                   child: _sizedOverlay(top.expandedBuilder(context, _state), contentSize),
@@ -1385,6 +1449,69 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// not the one-time pre-tick `.dismissed` snapshot).
   static const double _swapOutMs = 140;
   static const double _swapTotalMs = 360;
+
+  /// The swap between two activities. Which way it plays depends on who is
+  /// more important: a new arrival drops in over the old one, which recedes
+  /// (scales back, dims); when it ends, it lifts away and what was under it
+  /// rises forward again — a distinct return, not the arrival played
+  /// backwards. Two things of equal rank just stow and return as before.
+  Widget _swapTransitionBuilder(Widget child, Animation<double> animation) {
+    final kind = _swapKind;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (kind == _SwapKind.plain || reduce) {
+      return _sequentialFadeTransitionBuilder(child, animation);
+    }
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        const outEnd = 0.40; // the outgoing layer is gone by 40% of the swap
+        const inStart = 0.28; // the incoming layer starts just before that
+        final outgoing = animation.status == AnimationStatus.reverse;
+        if (outgoing) {
+          final t = Curves.easeIn.transform(((1.0 - animation.value) / outEnd).clamp(0.0, 1.0));
+          return Opacity(
+            opacity: (1.0 - t).clamp(0.0, 1.0),
+            child: Transform.translate(
+              // The covered layer sinks a little; the cover lifts into the notch.
+              offset: Offset(0, kind == _SwapKind.cover ? 3.0 * t : -7.0 * t),
+              child: Transform.scale(scale: kind == _SwapKind.cover ? 1.0 - 0.07 * t : 1.0 - 0.04 * t, child: child),
+            ),
+          );
+        }
+        final t = ((animation.value - inStart) / (1.0 - inStart)).clamp(0.0, 1.0);
+        final move = Curves.easeOutCubic.transform(t);
+        final fade = Curves.easeOut.transform((t / 0.6).clamp(0.0, 1.0));
+        final from = kind == _SwapKind.cover ? _morphFrom : null;
+        if (from != null) {
+          // Grow out of the clicked tile: scale and slide from its rectangle
+          // to the full card, fading in quickly so the stretch is never seen.
+          final sx = from.width / _expandedSize.width, sy = from.height / _expandedSize.height;
+          final e = SpringCurve.glide.transform(t);
+          return Opacity(
+            opacity: Curves.easeOut.transform((t / 0.4).clamp(0.0, 1.0)),
+            child: Transform(
+              alignment: Alignment.topLeft,
+              transform: Matrix4.identity()
+                ..translateByDouble(from.left * (1 - e), from.top * (1 - e), 0, 1)
+                ..scaleByDouble(sx + (1 - sx) * e, sy + (1 - sy) * e, 1, 1),
+              child: child,
+            ),
+          );
+        }
+        return Opacity(
+          opacity: fade,
+          child: Transform.translate(
+            offset: Offset(0, kind == _SwapKind.cover ? -9.0 * (1.0 - move) : 4.0 * (1.0 - move)),
+            child: Transform.scale(
+              scale: kind == _SwapKind.cover ? 0.96 + 0.04 * move : 0.93 + 0.07 * move,
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   static Widget _sequentialFadeTransitionBuilder(Widget child, Animation<double> animation) {
     return AnimatedBuilder(
@@ -1513,9 +1640,18 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   Widget build(BuildContext context) {
     final top = _stack.top;
     if (top?.id != _lastTopId) {
+      final before = _lastTopPriority;
+      _swapKind = before == null || top == null
+          ? _SwapKind.plain
+          : top.priority.index < before.index
+          ? _SwapKind.cover
+          : top.priority.index > before.index
+          ? _SwapKind.uncover
+          : _SwapKind.plain;
       _lastTopId = top?.id;
       _topIdGeneration++;
     }
+    _lastTopPriority = top?.priority;
     // Only an empty pill (nothing registered at all) has room for the dots'
     // centered position. Every real activity — the dashboard included, whose
     // battery and Wi-Fi sit on the right — has its own elements roughly where
@@ -1578,11 +1714,29 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                 ? const SizedBox.shrink()
                                 : IslandExpansion(
                                     animation: _contentTransition,
-                                    child: _crossFadedContent(context, top, contentSize),
+                                    child: _AlertNudge(
+                                      trigger: _alertNudge,
+                                      child: _crossFadedContent(context, top, contentSize),
+                                    ),
                                   ),
                           );
                         },
                       ),
+                      // Time-left / held hairline in the bottom edge.
+                      if (top != null && top.priority != ActivityPriority.ringingEvent)
+                        Positioned.fill(
+                          child: HoldCue(
+                            deadline: _topDeadline(top),
+                            held: _isHovering,
+                            compact:
+                                _state == LifecycleState.collapsed ||
+                                _state == LifecycleState.hover ||
+                                _state == LifecycleState.collapsing,
+                            span: top.autoDismissAfter != null && top.autoDismissAfter! <= const Duration(seconds: 3)
+                                ? top.autoDismissAfter
+                                : null,
+                          ),
+                        ),
                       // A ringing timer/alarm gets a thin red edge — the
                       // collapsed pill's is brighter, like a glow.
                       Positioned.fill(
@@ -1639,4 +1793,58 @@ class _PausedTimer {
 
   final ClockRunningTimer timer;
   final bool resuming;
+}
+
+/// See [_IslandShellState._swapKind].
+enum _SwapKind { plain, cover, uncover }
+
+/// A small acknowledgement that a brief alert's countdown just started over
+/// (the view changed under it): the content settles from 97.5% to full size
+/// once. No flash, no colour change.
+class _AlertNudge extends StatefulWidget {
+  const _AlertNudge({required this.trigger, required this.child});
+
+  final int trigger;
+  final Widget child;
+
+  @override
+  State<_AlertNudge> createState() => _AlertNudgeState();
+}
+
+class _AlertNudgeState extends State<_AlertNudge> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+    value: 1,
+  );
+
+  @override
+  void didUpdateWidget(covariant _AlertNudge old) {
+    super.didUpdateWidget(old);
+    if (old.trigger != widget.trigger && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      // Starts after the view change's own motion is mostly done.
+      Future<void>.delayed(const Duration(milliseconds: 180), () {
+        if (mounted) _controller.forward(from: 0);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final v = _controller.value;
+        if (v >= 1) return child!;
+        return Transform.scale(scale: 0.975 + 0.025 * Curves.easeOutBack.transform(v), child: child);
+      },
+    );
+  }
 }
