@@ -295,7 +295,13 @@ class _TileBody extends StatelessWidget {
             child: SizedBox(
               width: rect.width,
               height: size.height,
-              child: buildTaskTile(placement.task, size, rect.width, actions),
+              // A click anywhere on the tile that isn't one of its own
+              // buttons (those win the tap) opens that task's expanded card.
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => actions.onTaskTap(placement.task, placement.rect),
+                child: buildTaskTile(placement.task, size, rect.width, actions),
+              ),
             ),
           ),
         ),

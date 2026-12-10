@@ -53,7 +53,7 @@ Activity buildBluetoothConnectionActivity({required String deviceName, required 
     id: 'bluetooth-connection-$_connectionNotificationSequence',
     priority: ActivityPriority.alert,
     isTransient: true,
-    autoDismissAfter: const Duration(seconds: 5),
+    autoDismissAfter: const Duration(seconds: 3),
     // Two distinct widgets, not one shared instance — see
     // wifi_connection_activity.dart's own equivalent for why: a size
     // tuned for the expanded card's full box leaked into the collapsed

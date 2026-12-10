@@ -21,13 +21,13 @@ void main() {
     );
   }
 
-  testWidgets('is P2 important, transient, and auto-dismisses after 5s', (tester) async {
+  testWidgets('is P2 important, transient, and auto-dismisses after 3s', (tester) async {
     const alert = CalamityAlert(id: 'usgs-abc123', kind: 'earthquake', headline: 'M5.2 earthquake', place: 'Near Tokyo, Japan', source: 'usgs');
     final activity = buildCalamityAlertActivity(alert);
 
     expect(activity.priority, ActivityPriority.alert);
     expect(activity.isTransient, isTrue);
-    expect(activity.autoDismissAfter, const Duration(seconds: 5));
+    expect(activity.autoDismissAfter, const Duration(seconds: 3));
   });
 
   testWidgets('id is namespaced from the alert id, so two different alerts never collide', (tester) async {

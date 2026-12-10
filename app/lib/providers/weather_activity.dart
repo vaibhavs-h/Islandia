@@ -37,7 +37,7 @@ Activity buildSevereWeatherAlertActivity(WeatherSnapshot snapshot) {
     id: 'severe-weather-$_severeWeatherNotificationSequence',
     priority: ActivityPriority.alert,
     isTransient: true,
-    autoDismissAfter: const Duration(seconds: 5),
+    autoDismissAfter: const Duration(seconds: 3),
     collapsedBuilder: (context, state) => _SevereWeatherAlertContent(snapshot: snapshot, expanded: false),
     expandedBuilder: (context, state) => _SevereWeatherAlertContent(snapshot: snapshot, expanded: true),
   );

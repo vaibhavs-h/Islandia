@@ -154,6 +154,33 @@ void main() {
   });
 
   group('expanded with tasks', () {
+    testWidgets('clicking a tile asks the shell to open that task, but its buttons do not', (tester) async {
+      final tapped = <String>[];
+      var pauses = 0;
+      final actions = DashboardActions(
+        onInteraction: () {},
+        onTimerPause: (_) => pauses++,
+        onTimerResume: (_) {},
+        onTimerCancel: (_) {},
+        onTaskTap: (task, rect) => tapped.add(task.id),
+      );
+      await expanded(tester, _data([_timer('Pasta')], actions: actions));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // The title text is the tile body, not a control.
+      await tester.tap(find.text('Pasta'));
+      await tester.pump();
+      expect(tapped, hasLength(1));
+      expect(tapped.single, startsWith('timer:'));
+
+      // A button press does its own thing and does not also open the card.
+      await tester.tap(find.text('Pause'));
+      await tester.pump();
+      expect(pauses, 1);
+      expect(tapped, hasLength(1));
+      await teardown(tester);
+    });
+
     testWidgets('music alone keeps the full stats and adds a Now Playing row', (tester) async {
       await expanded(tester, _data([_music()]));
       await tester.pump(const Duration(milliseconds: 500));

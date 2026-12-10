@@ -37,6 +37,22 @@ void main() {
   bool arriving(WidgetTester tester, {IconData icon = Icons.insert_drive_file}) =>
       find.ancestor(of: find.byIcon(icon), matching: find.byType(Opacity)).evaluate().isNotEmpty;
 
+  test('priority follows what the Shelf is doing: resting is shelf, busy is shelfActive', () {
+    Activity build(ShelfSnapshot s) => buildShelfActivity(s, onExitAnimationComplete: () {});
+    const holding = ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'a.pdf');
+    expect(build(holding).priority, ActivityPriority.shelf);
+    expect(
+      build(const ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'a.pdf', isDragging: true)).priority,
+      ActivityPriority.shelfActive,
+    );
+    expect(
+      build(const ShelfSnapshot.holding(kind: ShelfItemKind.file, displayName: 'a.pdf', pendingDelete: true)).priority,
+      ActivityPriority.shelfActive,
+    );
+    expect(build(const ShelfSnapshot.copying('big.zip')).priority, ActivityPriority.shelfActive);
+    expect(build(const ShelfSnapshot.empty()).priority, ActivityPriority.shelfActive);
+  });
+
   testWidgets('is shelf tier, fixed id — a new drop replaces in place rather than arriving as a second entry', (
     tester,
   ) async {

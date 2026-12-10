@@ -41,7 +41,7 @@ Activity buildAlarmAlertActivity({required ClockAlarm alarm, required AlarmChang
     id: 'alarm-alert-$_alarmNotificationSequence',
     priority: ActivityPriority.alert,
     isTransient: true,
-    autoDismissAfter: const Duration(seconds: 5),
+    autoDismissAfter: const Duration(seconds: 3),
     collapsedBuilder: (context, state) => _AlarmAlertContent(alarm: alarm, kind: kind, expanded: false),
     expandedBuilder: (context, state) => _AlarmAlertContent(alarm: alarm, kind: kind, expanded: true),
   );

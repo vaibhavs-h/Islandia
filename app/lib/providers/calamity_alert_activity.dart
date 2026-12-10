@@ -17,7 +17,7 @@ Activity buildCalamityAlertActivity(CalamityAlert alert) {
     id: 'calamity-${alert.id}',
     priority: ActivityPriority.alert,
     isTransient: true,
-    autoDismissAfter: const Duration(seconds: 5),
+    autoDismissAfter: const Duration(seconds: 3),
     collapsedBuilder: (context, state) => _CalamityAlertContent(alert: alert, expanded: false),
     expandedBuilder: (context, state) => _CalamityAlertContent(alert: alert, expanded: true),
   );

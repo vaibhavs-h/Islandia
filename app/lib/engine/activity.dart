@@ -9,14 +9,14 @@ import 'package:flutter/widgets.dart';
 /// by exactly this — `p1` read as "first/top priority" but the intended
 /// meaning was "lowest tier"; plain names avoid that trap entirely.)
 ///
-/// - `shelf`: the Shelf, holding a dragged-in file/folder/text. Always
-///   wins — never overlaid by anything else in this stack (the privacy
-///   dots are a separate, independent overlay outside this priority
-///   system entirely; see island_shell.dart's own `_privacyDots()`).
 /// - `ringingEvent`: a ringing alarm OR a completed/ringing timer — both
 ///   share the same real behavior (no auto-dismiss, blocks taps, resolved
 ///   only by the actual external event ending), so they share this one
 ///   tier rather than each inventing its own.
+/// - `shelfActive`: the Shelf while something is happening to it — a drop
+///   copying in, the item being dragged out, the delete card up, or its exit
+///   animation. Only a ringing timer/alarm is above it, so an alert can't cut
+///   into a drag.
 /// - `alert`: a brief, self-dismissing notification — Wi-Fi connect/
 ///   disconnect, low battery, a mic/camera/screen-capture indicator, an
 ///   alarm created/deleted/edited/enabled/disabled, a severe-weather or
@@ -33,9 +33,15 @@ import 'package:flutter/widgets.dart';
 ///   the exact ordering) — a single static enum value can't express that,
 ///   so this tier is a shared slot all three compete for, not "the Clock
 ///   activity's" tier alone.
+/// - `shelf`: the Shelf quietly holding an item. Alerts and the
+///   standalone cards of music/timers/downloads sit above it for their short
+///   windows and then hand back to it, not to the dashboard; it is above the
+///   dashboard, so it stays until the item is released or deleted (the privacy
+///   dots are a separate, independent overlay outside this priority
+///   system entirely; see island_shell.dart's own `_privacyDots()`).
 /// - `dashboard`: the normal resting state — Weather, Battery, Wi-Fi,
 ///   Bluetooth. Shows whenever nothing higher is currently relevant.
-enum ActivityPriority { shelf, ringingEvent, alert, clock, dashboard }
+enum ActivityPriority { ringingEvent, shelfActive, alert, clock, shelf, dashboard }
 
 /// The five states every activity's collapsed/expanded content is built for.
 /// `collapsing` exists so a hover that resolves mid-expand can reverse

@@ -164,12 +164,12 @@ void main() {
   });
 
   group('severe weather alert', () {
-    testWidgets('is P2 important, transient, and auto-dismisses after 5s', (tester) async {
+    testWidgets('is P2 important, transient, and auto-dismisses after 3s', (tester) async {
       final activity = buildSevereWeatherAlertActivity(_snapshot(weatherCode: 65, isSevere: true));
 
       expect(activity.priority, ActivityPriority.alert);
       expect(activity.isTransient, isTrue);
-      expect(activity.autoDismissAfter, const Duration(seconds: 5));
+      expect(activity.autoDismissAfter, const Duration(seconds: 3));
     });
 
     testWidgets('each call gets a distinct id, like the Wi-Fi/Bluetooth notifications', (tester) async {

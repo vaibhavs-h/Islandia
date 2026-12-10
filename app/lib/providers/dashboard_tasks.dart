@@ -140,6 +140,7 @@ List<DashboardTask> sortTasks(Iterable<DashboardTask> tasks) {
 
 void _ignoreHover(DownloadDoneTask task, bool hovering) {}
 void _ignoreDone(DownloadDoneTask task) {}
+void _ignoreTask(DashboardTask task, Rect tile) {}
 
 /// What a tile can ask the shell to do. Transfers, Now Playing and the
 /// stopwatch call their own control classes directly; only the timer's
@@ -152,6 +153,7 @@ class DashboardActions {
     required this.onTimerCancel,
     this.onDownloadDoneHover = _ignoreHover,
     this.onDownloadDoneDismiss = _ignoreDone,
+    this.onTaskTap = _ignoreTask,
   });
 
   /// Call after any button press so the 5 s auto-collapse clock restarts.
@@ -169,6 +171,11 @@ class DashboardActions {
 
   /// "Show in Finder" was clicked: the finished tile can fold away now.
   final void Function(DownloadDoneTask task) onDownloadDoneDismiss;
+
+  /// A tile was clicked anywhere that isn't one of its buttons: the shell
+  /// opens that task's own expanded card. [tile] is the tile's rectangle
+  /// inside the dashboard canvas.
+  final void Function(DashboardTask task, Rect tile) onTaskTap;
 
   static final DashboardActions none = DashboardActions(
     onInteraction: () {},

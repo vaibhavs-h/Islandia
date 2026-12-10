@@ -29,10 +29,41 @@ void main() {
       expect(stack.entries.map((e) => e.id), ['call', 'now-playing']);
     });
 
-    test('shelf outranks every other tier, including a ringing alarm/timer', () {
+    test('a ringing alarm/timer covers even a busy shelf', () {
       final stack = ActivityStack()
-        ..register(_activity('call', ActivityPriority.ringingEvent))
+        ..register(_activity('shelf', ActivityPriority.shelfActive))
+        ..register(_activity('call', ActivityPriority.ringingEvent));
+
+      expect(stack.top!.id, 'call');
+    });
+
+    test('a resting shelf sits below alerts and music/timers but above the dashboard', () {
+      final stack = ActivityStack()
+        ..register(_activity('dashboard', ActivityPriority.dashboard))
         ..register(_activity('shelf', ActivityPriority.shelf));
+      expect(stack.top!.id, 'shelf');
+
+      stack.register(_activity('now-playing', ActivityPriority.clock));
+      expect(stack.top!.id, 'now-playing');
+
+      stack.register(_activity('wifi', ActivityPriority.alert));
+      expect(stack.top!.id, 'wifi');
+
+      // Each one that ends hands back to the shelf, not the dashboard.
+      stack
+        ..remove('wifi')
+        ..remove('now-playing');
+      expect(stack.top!.id, 'shelf');
+
+      stack.remove('shelf');
+      expect(stack.top!.id, 'dashboard');
+    });
+
+    test('a shelf that is busy (a drop copying, a drag-out, delete) is not interrupted by alerts or music', () {
+      final stack = ActivityStack()
+        ..register(_activity('shelf', ActivityPriority.shelfActive))
+        ..register(_activity('wifi', ActivityPriority.alert))
+        ..register(_activity('now-playing', ActivityPriority.clock));
 
       expect(stack.top!.id, 'shelf');
     });

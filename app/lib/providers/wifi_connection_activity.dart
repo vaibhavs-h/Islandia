@@ -21,7 +21,7 @@ Activity buildWiFiConnectionActivity({required String networkName, required bool
     id: 'wifi-connection-$_wifiNotificationSequence',
     priority: ActivityPriority.alert,
     isTransient: true,
-    autoDismissAfter: const Duration(seconds: 5),
+    autoDismissAfter: const Duration(seconds: 3),
     // Collapsed and expanded used to share one widget instance at one
     // size — bumping the size to better fill the expanded card's own
     // full 360x136 box (see island_shell.dart's _sizedOverlay) leaked

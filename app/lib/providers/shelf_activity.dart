@@ -31,10 +31,15 @@ import 'shelf_provider.dart';
 /// (still rendering the exit animation against the last real content)
 /// until this callback says it's safe, then removes it and collapses. See
 /// that listener's own doc comment for the full sequencing.
+/// True while the Shelf is doing something the user is part of or waiting on —
+/// copying a drop in, being dragged out, showing the delete card, or playing
+/// its exit — so nothing but a ringing alarm may cover it then.
+bool _isBusy(ShelfSnapshot s) => s.isEmpty || s.isCopying || s.pendingDelete || s.isDragging;
+
 Activity buildShelfActivity(ShelfSnapshot snapshot, {required VoidCallback onExitAnimationComplete}) {
   return Activity(
     id: 'shelf',
-    priority: ActivityPriority.shelf,
+    priority: _isBusy(snapshot) ? ActivityPriority.shelfActive : ActivityPriority.shelf,
     collapsedBuilder: (context, state) =>
         _ShelfContent(snapshot: snapshot, expanded: false, onExitAnimationComplete: onExitAnimationComplete),
     expandedBuilder: (context, state) =>

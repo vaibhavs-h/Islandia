@@ -102,8 +102,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   final ActivityStack _stack = ActivityStack();
   final FocusNode _focusNode = FocusNode(debugLabel: 'IslandShell');
+  // Paused music or video stays on the dashboard for a minute before it goes.
   late final NowPlayingVisibilityGate _nowPlayingVisibility = NowPlayingVisibilityGate(
-    hideAfterPaused: const Duration(seconds: 15),
+    hideAfterPaused: const Duration(seconds: 60),
     onHide: _refreshDashboardTasks,
   );
 
@@ -214,12 +215,21 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   final Map<String, DateTime> _taskFirstSeen = {};
 
   // ── Standalone cards ──────────────────────────────────────────────────────
-  /// How long a thing that just started (music, a timer, a stopwatch, a
-  /// transfer) gets the whole pill to itself as its own standalone card,
-  /// before the pill settles back to the dashboard that shows everything.
-  /// Opening the card's expanded view (or pressing one of its buttons)
-  /// restarts this clock. One number, so it's easy to change.
-  static const Duration _standaloneWindow = Duration(seconds: 5);
+  /// How long a thing that just started gets the whole pill to itself as its
+  /// own standalone card, before the pill settles back to what was underneath
+  /// (the Shelf if it holds an item, otherwise the dashboard that shows
+  /// everything). Music gets 10 s; a timer, stopwatch or transfer 5 s. Changing
+  /// the view (expanding or collapsing) or pressing one of the card's buttons
+  /// restarts the clock, and so does the pointer resting on the pill.
+  static const Duration _musicWindow = Duration(seconds: 10);
+  static const Duration _taskWindow = Duration(seconds: 5);
+
+  static Duration _windowFor(String taskId) => taskId == 'now-playing' ? _musicWindow : _taskWindow;
+
+  /// The task whose own card was opened by clicking its tile on the
+  /// dashboard. Its card stays up (whatever its window says) until the island
+  /// collapses, which sends it straight back to the dashboard collapsed.
+  String? _focusedTaskId;
 
   /// When each task's standalone window ends, keyed like [_taskFirstSeen].
   final Map<String, DateTime> _standaloneExpiry = {};
@@ -360,6 +370,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       t.cancel();
     }
     _standaloneTimer?.cancel();
+    _hoverHoldTimer?.cancel();
     super.dispose();
   }
 
@@ -708,7 +719,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
     DateTime seen(String id) => _taskFirstSeen.putIfAbsent(id, () {
       // The first time a thing shows up it gets its standalone window.
-      _standaloneExpiry[id] = DateTime.now().add(_standaloneWindow);
+      _standaloneExpiry[id] = DateTime.now().add(_windowFor(id));
       return DateTime.now();
     });
     final tasks = <DashboardTask>[];
@@ -736,6 +747,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     final ids = {for (final t in tasks) t.id};
     _taskFirstSeen.removeWhere((id, _) => !ids.contains(id));
     _standaloneExpiry.removeWhere((id, _) => !ids.contains(id));
+    if (_focusedTaskId != null && !ids.contains(_focusedTaskId)) _focusedTaskId = null;
     _updateDashboard((d) => d.copyWith(tasks: tasks, actions: _dashboardActions));
     _refreshStandalone();
   }
@@ -747,7 +759,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// window is open the dashboard, registered at the lowest tier, is on top.
   void _refreshStandalone() {
     final now = DateTime.now();
-    bool open(String id) => _standaloneExpiry[id]?.isAfter(now) ?? false;
+    bool open(String id) => id == _focusedTaskId || (_standaloneExpiry[id]?.isAfter(now) ?? false);
     final snapshot = _lastClockAwarenessSnapshot;
 
     // Transfers.
@@ -766,13 +778,19 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     ];
     final stopwatchOpen = snapshot?.stopwatch != null && open('stopwatch');
     final soonest = timers.isEmpty ? null : timers.first;
-    final winner = _timerHeldByPause && soonest != null
+    final focusedWinner = switch (_focusedTaskId) {
+      'now-playing' when musicOpen => ClockTierWinner.nowPlaying,
+      'stopwatch' when stopwatchOpen => ClockTierWinner.stopwatch,
+      final id? when id.startsWith('timer:') && soonest != null => ClockTierWinner.timer,
+      _ => null,
+    };
+    final winner = focusedWinner ?? (_timerHeldByPause && soonest != null
         ? ClockTierWinner.timer
         : resolveClockTierWinner(
             hasStopwatch: stopwatchOpen,
             timerRemaining: soonest?.remaining,
             nowPlayingVisible: musicOpen,
-          );
+          ));
 
     switch (winner) {
       case ClockTierWinner.stopwatch:
@@ -850,7 +868,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     if (next == null) return;
     _standaloneTimer = Timer(next.difference(now) + const Duration(milliseconds: 30), () {
       if (!mounted) return;
-      final open = _state == LifecycleState.expanded || _state == LifecycleState.interactive || _isHovering;
+      // Only the pointer resting on the pill holds a card past its window; an
+      // expanded card that nobody is pointing at moves on like a collapsed one.
+      final open = _isHovering;
       // This fires just after a window closed, so renew the ones that have only
       // just run out, not just those still open.
       if (open) _extendStandalone(grace: const Duration(seconds: 1));
@@ -863,7 +883,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   void _extendStandalone({Duration grace = Duration.zero}) {
     final now = DateTime.now();
     for (final id in _standaloneExpiry.keys.toList()) {
-      if (_standaloneExpiry[id]!.isAfter(now.subtract(grace))) _standaloneExpiry[id] = now.add(_standaloneWindow);
+      if (_standaloneExpiry[id]!.isAfter(now.subtract(grace))) _standaloneExpiry[id] = now.add(_windowFor(id));
     }
     final done = _latestDownloadComplete;
     if (done != null && _stack.top?.id == done.id) _stack.register(done);
@@ -877,6 +897,19 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _startAutoCollapseTimer();
   }
 
+  /// A dashboard tile was clicked (not one of its buttons): open that task's
+  /// own expanded card. It holds while the pointer is on it and for the usual
+  /// idle time after, then the island collapses straight to the dashboard.
+  void _focusTask(DashboardTask task, Rect tile) {
+    _focusedTaskId = task.id;
+    if (task is DownloadDoneTask) {
+      final done = _latestDownloadComplete;
+      if (done != null) _stack.register(done);
+    }
+    _refreshStandalone();
+    _startAutoCollapseTimer();
+  }
+
   late final DashboardActions _dashboardActions = DashboardActions(
     onInteraction: _startAutoCollapseTimer,
     onTimerPause: _pauseTimer,
@@ -884,6 +917,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     onTimerCancel: _cancelTimer,
     onDownloadDoneHover: _hoverDone,
     onDownloadDoneDismiss: _dismissDone,
+    onTaskTap: _focusTask,
   );
 
   void _pauseTimer(TimerTask task) {
@@ -1005,6 +1039,13 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   void _onStackChanged() {
     setState(() {});
+    // The Shelf coming back to the top under a pointer that never left (an
+    // alert covering it just ended) opens it, as hovering would have.
+    if (_stack.top?.id == 'shelf' &&
+        _isHovering &&
+        (_state == LifecycleState.collapsed || _state == LifecycleState.hover)) {
+      _expand();
+    }
     // A glance-only pill (mic/camera/screen indicator) has no expanded view:
     // if one takes over while the island is open, fold back to the normal
     // size. When its banner times out the island shows whatever is underneath,
@@ -1039,7 +1080,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   // auto-collapse timer, the same instant-collapse on an outside click.
   void _handleHoverEnter() {
     _isHovering = true;
-    if (_stack.top?.priority == ActivityPriority.shelf) {
+    _holdForPointer();
+    if (_stack.top?.id == 'shelf') {
       if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) {
         _expand();
       }
@@ -1052,6 +1094,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   void _handleHoverExit() {
     _isHovering = false;
+    _hoverHoldTimer?.cancel();
+    _hoverHoldTimer = null;
+    // Leaving starts every countdown over from full.
+    _extendStandalone();
+    _restartAlertClock();
     if (_state == LifecycleState.hover) {
       setState(() => _state = LifecycleState.collapsed);
     } else if (_state == LifecycleState.expanded) {
@@ -1066,8 +1113,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Shelf has its own separate hover-to-see-detail / drag-to-remove
     // interaction model instead of tap-to-expand (see _handleHoverEnter and
     // ShelfChannel.swift).
-    final topPriority = _stack.top?.priority;
-    if (topPriority == ActivityPriority.shelf) return;
+    if (_stack.top?.id == 'shelf') return;
     if (_stack.top?.expandable == false) return;
     if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) {
       _expand();
@@ -1089,8 +1135,33 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _contentTransition.forward();
     _applyFrame(animated: true);
     _startAutoCollapseTimer();
-    // Opening a standalone card's expanded view restarts its window.
+    // Opening a standalone card's expanded view restarts its window, and an
+    // alert's own 3 s.
     _extendStandalone();
+    _restartAlertClock();
+  }
+
+  Timer? _hoverHoldTimer;
+
+  /// While the pointer rests on the pill nothing on it times out: the
+  /// standalone windows and any brief alert start over now and keep starting
+  /// over (once a second) until the pointer leaves.
+  void _holdForPointer() {
+    _extendStandalone();
+    _restartAlertClock();
+    _hoverHoldTimer?.cancel();
+    _hoverHoldTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isHovering) return;
+      _extendStandalone();
+      _restartAlertClock();
+    });
+  }
+
+  /// A brief alert (not a privacy banner, which has its own timing) counts
+  /// its seconds again whenever the view changes while it is up.
+  void _restartAlertClock() {
+    final top = _stack.top;
+    if (top != null && top.autoDismissAfter != null) _stack.register(top);
   }
 
   void _handleOutsideClick() {
@@ -1162,7 +1233,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // collapsing, for any reason, is the one thing that unconditionally ends
     // the hold, letting whatever's actually true show once this expands again.
     _timerHeldByPause = false;
+    // Collapsing closes a card opened from the dashboard: back to the
+    // dashboard, collapsed.
+    final hadFocus = _focusedTaskId != null;
+    _focusedTaskId = null;
     _releasePausedTimers();
+    if (hadFocus) _refreshStandalone();
+    _extendStandalone();
+    _restartAlertClock();
     setState(() => _state = LifecycleState.collapsing);
     _applyFrame(animated: true, collapsing: true).then((_) {
       if (mounted) setState(() => _state = LifecycleState.collapsed);
