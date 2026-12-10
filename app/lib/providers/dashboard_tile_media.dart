@@ -1,7 +1,10 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../shell/motion_widgets.dart';
+import 'artwork_accent.dart';
 import 'dashboard_tasks.dart';
 import 'dashboard_tokens.dart';
 import 'now_playing_provider.dart';
@@ -23,11 +26,17 @@ Widget nowPlayingTile(
   DashboardActions actions, {
   Color accentColor = nowPlayingDefaultAccent,
 }) {
-  final row = _NowPlayingRow(
-    snapshot: task.snapshot,
-    width: width,
-    actions: actions,
-    accentColor: accentColor,
+  // The artwork's own colour tints the row and its hover sheen, unless the
+  // caller chose one.
+  final row = _ArtworkAccent(
+    bytes: task.snapshot.artworkBytes,
+    builder: (context, accent) => _NowPlayingRow(
+      snapshot: task.snapshot,
+      width: width,
+      actions: actions,
+      accentColor: accentColor != nowPlayingDefaultAccent ? accentColor : (accent ?? nowPlayingDefaultAccent),
+      tint: accent,
+    ),
   );
   if (size == TileSize.secondary) return row;
   return SizedBox(
@@ -167,12 +176,17 @@ class _NowPlayingRow extends StatelessWidget {
     required this.width,
     required this.actions,
     required this.accentColor,
+    this.tint,
   });
 
   final NowPlayingSnapshot snapshot;
   final double width;
   final DashboardActions actions;
   final Color accentColor;
+
+  /// The artwork's colour (null when it has none): a faint wash and the
+  /// hover sheen.
+  final Color? tint;
 
   void _send(int command) {
     NowPlayingProvider.send(command).catchError((Object _) {});
@@ -203,7 +217,11 @@ class _NowPlayingRow extends StatelessWidget {
       height: 40,
       child: DashSurface(
         radius: TileCorners.of(context),
-        child: Stack(
+        ambient: tint,
+        child: _HoverSheen(
+          color: tint ?? Colors.white,
+          radius: TileCorners.of(context, inset: 1),
+          child: Stack(
           children: [
             // Artwork at (10, 6), 24 x 24, with a 1 px inner stroke.
             Positioned(
@@ -325,6 +343,142 @@ class _NowPlayingRow extends StatelessWidget {
               ),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Resolves the colour of [bytes]'s artwork once (cached) and hands it to
+/// [builder], easing between colours over 300 ms when the track changes. Null
+/// until it is known, or for artwork with no real colour.
+class _ArtworkAccent extends StatefulWidget {
+  const _ArtworkAccent({required this.bytes, required this.builder});
+
+  final Uint8List? bytes;
+  final Widget Function(BuildContext context, Color? accent) builder;
+
+  @override
+  State<_ArtworkAccent> createState() => _ArtworkAccentState();
+}
+
+class _ArtworkAccentState extends State<_ArtworkAccent> {
+  Color? _accent;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArtworkAccent old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.bytes, widget.bytes)) _resolve();
+  }
+
+  Future<void> _resolve() async {
+    final bytes = widget.bytes;
+    if (bytes == null) {
+      if (_accent != null) setState(() => _accent = null);
+      return;
+    }
+    final color = await artworkAccent(bytes);
+    if (!mounted || !identical(bytes, widget.bytes)) return;
+    if (color != _accent) setState(() => _accent = color);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Fades to the new colour (from, or to, transparent when a cover has none).
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: _accent ?? const Color(0x00000000)),
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOutCubic,
+      builder: (context, color, _) => widget.builder(context, color == null || color.a < 0.01 ? null : color),
+    );
+  }
+}
+
+/// One soft diagonal glide of [color] across [child] when the pointer enters
+/// it (about 700 ms). Plays once per entry, re-arms only after the pointer has
+/// left, and is off under Reduce Motion. Nothing runs while it is not playing.
+class _HoverSheen extends StatefulWidget {
+  const _HoverSheen({required this.color, required this.radius, required this.child});
+
+  final Color color;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_HoverSheen> createState() => _HoverSheenState();
+}
+
+class _HoverSheenState extends State<_HoverSheen> with SingleTickerProviderStateMixin {
+  late final AnimationController _glide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  bool _armed = true;
+
+  void _enter() {
+    if (!_armed || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) return;
+    _armed = false;
+    _glide.forward(from: 0);
+  }
+
+  void _exit() {
+    // Short cool-down so a pointer skating along the edge cannot retrigger it.
+    Future<void>.delayed(const Duration(milliseconds: 200), () => _armed = true);
+  }
+
+  @override
+  void dispose() {
+    _glide.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => _enter(),
+      onExit: (_) => _exit(),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          widget.child,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _glide,
+                builder: (context, _) {
+                  final t = _glide.value;
+                  if (t == 0.0 || t == 1.0) return const SizedBox.shrink();
+                  final eased = Curves.easeOutCubic.transform(t);
+                  // A 45%-wide band sliding from off the left edge to off the right.
+                  final center = -0.6 + 2.2 * eased;
+                  final fade = t > 0.8 ? (1 - t) / 0.2 : 1.0;
+                  return ClipRRect(
+                    borderRadius: widget.radius,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment(center - 0.45, -1),
+                          end: Alignment(center + 0.45, 1),
+                          colors: [
+                            widget.color.withValues(alpha: 0),
+                            widget.color.withValues(alpha: 0.20 * fade),
+                            widget.color.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
