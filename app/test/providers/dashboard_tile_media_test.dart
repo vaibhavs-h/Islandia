@@ -60,10 +60,10 @@ void main() {
         );
   });
 
-  for (final width in [336.0, 268.0]) {
+  for (final width in [348.0, 278.0]) {
     group('tile at $width', () {
       testWidgets(
-        'lays out at exactly width x 34 with title and three buttons',
+        'lays out at exactly width x 40 with title and three buttons',
         (tester) async {
           final handle = tester.ensureSemantics();
           await _pump(
@@ -77,7 +77,7 @@ void main() {
           );
 
           expect(tester.takeException(), isNull);
-          expect(tester.getSize(find.byType(SizedBox).first), Size(width, 34));
+          expect(tester.getSize(find.byType(SizedBox).first), Size(width, 40));
           expect(
             find.textContaining('Blinding Lights', findRichText: true),
             findsOneWidget,
@@ -179,27 +179,43 @@ void main() {
         },
       );
 
-      testWidgets('tapping the body activates the source app', (tester) async {
+      testWidgets('tapping the body does nothing by itself: the deck opens the card', (tester) async {
         var interactions = 0;
         await _pump(
           tester,
-          nowPlayingTile(
-            _task(),
-            TileSize.secondary,
-            width,
-            _actions(() => interactions++),
-          ),
+          nowPlayingTile(_task(), TileSize.secondary, width, _actions(() => interactions++)),
         );
 
-        await tester.tapAt(
-          tester.getTopLeft(find.byType(GestureDetector).first) +
-              const Offset(14, 17),
-        );
+        await tester.tapAt(tester.getTopLeft(find.byType(SizedBox).first) + const Offset(14, 17));
         await tester.pump();
 
-        expect(interactions, 1);
-        expect(sent.single.method, 'activateSourceApp');
-        expect(sent.single.arguments, 'com.spotify.client');
+        expect(interactions, 0);
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('places artwork, buttons and the progress line on the design grid', (tester) async {
+        await _pump(
+          tester,
+          Center(child: nowPlayingTile(_task(), TileSize.secondary, width, DashboardActions.none)),
+        );
+        final row = tester.getRect(find.byType(SizedBox).first);
+        final prev = tester.getRect(find.byIcon(CupertinoIcons.backward_fill));
+        final play = tester.getRect(find.byIcon(CupertinoIcons.pause_solid));
+        final next = tester.getRect(find.byIcon(CupertinoIcons.forward_fill));
+        // The three buttons are 28 px slots, right-aligned and in order.
+        expect(next.center.dx - play.center.dx, 28);
+        expect(play.center.dx - prev.center.dx, 28);
+        expect(row.right - next.center.dx, 6 + 14);
+        // Progress: 2 px tall, inset 12 px from each side, 3 px above the bottom edge.
+        final track = tester.getRect(find.byKey(const ValueKey('now-playing-progress')));
+        expect(track.height, 2);
+        expect(track.left - row.left, 12);
+        expect(row.right - track.right, 12);
+        expect(row.bottom - track.bottom, 3);
+        // The title text stops before the first button.
+        final text = tester.getRect(find.textContaining('Blinding Lights', findRichText: true));
+        expect(text.left - row.left, 42);
+        expect(text.right, lessThanOrEqualTo(prev.left));
       });
 
       testWidgets('survives a missing platform handler', (tester) async {
@@ -230,14 +246,38 @@ void main() {
     for (final size in [TileSize.full, TileSize.primary]) {
       await _pump(
         tester,
-        nowPlayingTile(_task(), size, 336, DashboardActions.none),
+        nowPlayingTile(_task(), size, 348, DashboardActions.none),
       );
       expect(tester.takeException(), isNull);
       expect(
         tester.getSize(find.byType(SizedBox).first),
-        Size(336, size.height),
+        Size(348, size.height),
       );
     }
+  });
+
+  testWidgets('the progress fill takes the accent color and defaults to white 55%', (tester) async {
+    Color fillOf() {
+      final track = find.byKey(const ValueKey('now-playing-progress'));
+      final fill = find.descendant(of: track, matching: find.byType(DecoratedBox)).last;
+      final box = tester.widget<DecoratedBox>(fill).decoration as BoxDecoration;
+      return box.color!;
+    }
+
+    await _pump(tester, nowPlayingTile(_task(), TileSize.secondary, 348, DashboardActions.none));
+    expect(fillOf(), const Color(0x8CFFFFFF));
+    // 50 s of 200 s has elapsed, so the fill is a quarter of the 324 px track.
+    final fill = find.descendant(
+      of: find.byKey(const ValueKey('now-playing-progress')),
+      matching: find.byType(FractionallySizedBox),
+    );
+    expect(tester.getSize(fill).width, closeTo(324 / 4, 3));
+
+    await _pump(
+      tester,
+      nowPlayingTile(_task(), TileSize.secondary, 348, DashboardActions.none, accentColor: const Color(0xFFFF2D55)),
+    );
+    expect(fillOf(), const Color(0xFFFF2D55));
   });
 
   group('chip', () {
@@ -272,5 +312,35 @@ void main() {
         handle.dispose();
       },
     );
+  });
+
+  group('roomy row (music alone, or beside the queue pager)', () {
+    Widget stackedRow() => TileCorners(
+      stackedMedia: true,
+      child: nowPlayingTile(_task(), TileSize.secondary, 348, _actions(() {})),
+    );
+
+    testWidgets('has a 34 px artwork and the artist on its own line', (tester) async {
+      await _pump(tester, stackedRow());
+      expect(find.text('Blinding Lights'), findsOneWidget);
+      expect(find.text('The Weeknd'), findsOneWidget, reason: 'the artist is its own line, not "Title · Artist"');
+      final art = tester.getSize(find.byType(ClipRRect).first);
+      expect(art.width, 34);
+      expect(tester.getTopLeft(find.text('The Weeknd')).dy, greaterThan(tester.getTopLeft(find.text('Blinding Lights')).dy));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the progress line starts under the text, not under the artwork', (tester) async {
+      await _pump(tester, stackedRow());
+      final line = tester.getTopLeft(find.byKey(const ValueKey('now-playing-progress')));
+      final text = tester.getTopLeft(find.text('Blinding Lights'));
+      expect(line.dx, closeTo(text.dx, 1.5));
+    });
+
+    testWidgets('the default (beside one other task) stays one line with the small artwork', (tester) async {
+      await _pump(tester, nowPlayingTile(_task(), TileSize.secondary, 348, _actions(() {})));
+      expect(find.text('The Weeknd'), findsNothing, reason: 'the artist is part of the single-line text');
+      expect(tester.takeException(), isNull);
+    });
   });
 }

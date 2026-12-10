@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islandia/providers/dashboard_tasks.dart';
 import 'package:islandia/providers/dashboard_tile_downloads.dart';
+import 'package:islandia/providers/dashboard_tokens.dart';
 import 'package:islandia/providers/download_provider.dart';
 
 DownloadTransfer transfer({
@@ -35,15 +37,20 @@ final _now = DateTime(2026, 1, 1);
 
 DashboardTask progress(DownloadTransfer t) => DownloadTask(startedAt: _now, transfer: t);
 
-DashboardTask done({String name = 'movie.mp4', String? path = '/Users/x/movie.mp4', int? size = 220 * 1024 * 1024}) =>
-    DownloadDoneTask(
-      startedAt: _now,
-      key: 'k',
-      name: name,
-      operation: TransferOperation.downloading,
-      path: path,
-      sizeBytes: size,
-    );
+DashboardTask done({
+  String name = 'movie.mp4',
+  String? path = '/Users/x/movie.mp4',
+  int? size = 220 * 1024 * 1024,
+  String? kind,
+}) => DownloadDoneTask(
+  startedAt: _now,
+  key: 'k',
+  name: name,
+  operation: TransferOperation.downloading,
+  path: path,
+  sizeBytes: size,
+  kindDescription: kind,
+);
 
 void main() {
   final calls = <MethodCall>[];
@@ -151,7 +158,40 @@ void main() {
         ),
       );
       expect(find.textContaining('%', findRichText: true), findsNothing);
-      expect(find.text('Downloading'), findsOneWidget);
+      expect(find.textContaining('Downloading · Unknown size', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('primary shows "name · 64%" and a compact byte line', (tester) async {
+      await pump(tester, downloadTile(progress(transfer()), TileSize.primary, 336, DashboardActions.none));
+      expect(find.text('movie.mp4'), findsOneWidget);
+      expect(find.text(' · 64%'), findsOneWidget);
+      expect(find.textContaining('142 of 220 MB', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('the paused pause button becomes a download-accent Resume circle', (tester) async {
+      await pump(tester, downloadTile(progress(transfer(paused: true)), TileSize.full, 336, DashboardActions.none));
+      final circle = find.descendant(
+        of: find.byKey(const ValueKey('dashboard-tile-pause-resume')),
+        matching: find.byType(AnimatedContainer),
+      );
+      final decoration = tester.widget<AnimatedContainer>(circle).decoration as BoxDecoration;
+      expect(decoration.color, DashColors.download);
+      expect(tester.getSize(find.byKey(const ValueKey('dashboard-tile-pause-resume'))), const Size(30, 30));
+    });
+
+    testWidgets('an unknown size sweeps and a known one fills', (tester) async {
+      await pump(
+        tester,
+        downloadTile(
+          progress(transfer(indeterminate: true, done: null, total: null)),
+          TileSize.full,
+          336,
+          DashboardActions.none,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byKey(const ValueKey('dashboard-tile-bar'))), const Size(312, 4));
     });
 
     testWidgets('paused shows Paused and a resume button', (tester) async {
@@ -226,11 +266,11 @@ void main() {
   });
 
   group('finished', () {
-    testWidgets('full shows name, "Downloaded · size" and the Finder button', (tester) async {
+    testWidgets('full shows name, "size · kind" and the Finder button', (tester) async {
       final handle = tester.ensureSemantics();
-      await pump(tester, downloadTile(done(), TileSize.full, 336, DashboardActions.none));
+      await pump(tester, downloadTile(done(kind: 'ZIP archive'), TileSize.full, 336, DashboardActions.none));
       expect(find.text('movie.mp4'), findsOneWidget);
-      expect(find.text('Downloaded · 220.0 MB'), findsOneWidget);
+      expect(find.text('220.0 MB · ZIP Archive'), findsOneWidget);
       expect(find.bySemanticsLabel('Show in Finder'), findsOneWidget);
       expect(find.byKey(const ValueKey('dashboard-tile-show-in-finder')), findsOneWidget);
       handle.dispose();
@@ -241,10 +281,49 @@ void main() {
       expect(find.text('Downloaded'), findsOneWidget);
     });
 
-    testWidgets('secondary row says "Downloaded" only', (tester) async {
-      await pump(tester, downloadTile(done(), TileSize.secondary, 268, DashboardActions.none));
-      expect(find.text(' · Downloaded'), findsOneWidget);
-      expect(find.textContaining('MB'), findsNothing);
+    testWidgets('secondary row drops the kind and keeps the size', (tester) async {
+      await pump(tester, downloadTile(done(kind: 'ZIP archive'), TileSize.secondary, 268, DashboardActions.none));
+      expect(find.text(' · 220.0 MB'), findsOneWidget);
+      expect(find.textContaining('ZIP'), findsNothing);
+    });
+
+    testWidgets('the Finder pill is 104x30 full and 96x28 otherwise', (tester) async {
+      final pill = find.byKey(const ValueKey('dashboard-tile-show-in-finder'));
+      await pump(tester, downloadTile(done(), TileSize.full, 336, DashboardActions.none));
+      expect(tester.getSize(pill), const Size(104, 30));
+      await pump(tester, downloadTile(done(), TileSize.primary, 336, DashboardActions.none));
+      expect(tester.getSize(pill), const Size(96, 28));
+    });
+
+    testWidgets('the hold hairline depletes over 5 s, pauses on hover and reports hover', (tester) async {
+      final hovers = <bool>[];
+      final actions = DashboardActions(
+        onInteraction: () {},
+        onTimerPause: (_) {},
+        onTimerResume: (_) {},
+        onTimerCancel: (_) {},
+        onDownloadDoneHover: (_, hovering) => hovers.add(hovering),
+      );
+      await pump(tester, downloadTile(done(), TileSize.full, 336, actions));
+      final hold = find.byKey(const ValueKey('dashboard-tile-hold'));
+      expect(tester.getSize(hold).width, closeTo(336, 0.5));
+      await tester.pump(const Duration(milliseconds: 2500));
+      expect(tester.getSize(hold).width, closeTo(168, 1));
+      expect(tester.getSize(hold).height, 3);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(10, 10));
+      await tester.pump();
+      expect(hovers, [true]);
+      final frozen = tester.getSize(hold).width;
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.getSize(hold).width, frozen);
+
+      await mouse.moveTo(const Offset(500, 500));
+      await tester.pump();
+      expect(hovers, [true, false]);
+      await tester.pump(const Duration(milliseconds: 2500));
+      expect(tester.getSize(hold).width, 0);
     });
 
     testWidgets('the Finder button is hidden without a path', (tester) async {
@@ -275,11 +354,11 @@ void main() {
   });
 
   group('collapsed', () {
-    testWidgets('chip is 26x24 for progress and finished', (tester) async {
+    testWidgets('chip is 26x25 for progress and finished', (tester) async {
       for (final task in [progress(transfer()), progress(transfer(indeterminate: true)), done()]) {
         await pump(tester, downloadChip(task));
         await tester.pump(const Duration(milliseconds: 400));
-        expect(tester.getSize(find.byType(Container).first), const Size(26, 24));
+        expect(tester.getSize(find.byType(Container).first), const Size(26, 25));
         expect(tester.takeException(), isNull);
       }
     });
@@ -307,6 +386,19 @@ void main() {
       expect(find.text('movie.mp4'), findsOneWidget);
       await pump(tester, downloadCollapsedPrimary(progress(transfer(indeterminate: true)), 225));
       expect(find.textContaining('%'), findsNothing);
+    });
+
+    testWidgets('collapsed finished row reads Done', (tester) async {
+      await pump(tester, downloadCollapsedPrimary(done(), 225));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('movie.mp4'), findsOneWidget);
+    });
+
+    testWidgets('collapsed paused row keeps the percent and adds a pause glyph', (tester) async {
+      await pump(tester, downloadCollapsedPrimary(progress(transfer(paused: true)), 225));
+      expect(find.text('64%'), findsOneWidget);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
     });
   });
 }

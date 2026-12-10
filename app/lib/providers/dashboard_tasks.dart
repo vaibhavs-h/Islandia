@@ -44,10 +44,24 @@ BorderRadius dashboardCorners({
 /// Which of the pill's corners a tile sits in; the deck sets it, tiles read it
 /// for their corner radii.
 class TileCorners extends InheritedWidget {
-  const TileCorners({super.key, this.bottomLeft = false, this.bottomRight = false, required super.child});
+  const TileCorners({
+    super.key,
+    this.bottomLeft = false,
+    this.bottomRight = false,
+    this.stackedMedia = false,
+    required super.child,
+  });
 
   final bool bottomLeft;
   final bool bottomRight;
+
+  /// The Now Playing row has room for its roomy layout (bigger artwork, the
+  /// artist on a second line): when music is alone, or with the queue pager.
+  /// With just one other task beside it the row stays on one line.
+  final bool stackedMedia;
+
+  static bool stackedOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TileCorners>()?.stackedMedia ?? false;
 
   /// Radii for the tile under [context]: [base] everywhere except the corners
   /// it shares with the pill. [inset] shrinks them for an inner clip.
@@ -65,7 +79,8 @@ class TileCorners extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(TileCorners old) => bottomLeft != old.bottomLeft || bottomRight != old.bottomRight;
+  bool updateShouldNotify(TileCorners old) =>
+      bottomLeft != old.bottomLeft || bottomRight != old.bottomRight || stackedMedia != old.stackedMedia;
 }
 
 enum DashboardTaskKind { nowPlaying, download, downloadDone, timer, stopwatch }

@@ -9,10 +9,7 @@ import 'dashboard_tasks.dart';
 import 'dashboard_tile_clock.dart';
 import 'dashboard_tile_downloads.dart';
 import 'dashboard_tile_media.dart';
-
-const Color _chipFill = Color(0xFF1C1C1F);
-const Color _secondaryText = Color(0xFFA1A1AA);
-const Color _mutedText = Color(0xFF8E8E93);
+import 'dashboard_tokens.dart';
 
 /// The small glyph that stands for a task kind.
 IconData glyphForTask(DashboardTask task) => switch (task.kind) {
@@ -41,7 +38,7 @@ Widget buildCollapsedPrimary(DashboardTask task, double width) {
   };
 }
 
-/// A 26 × 24 chip for any task (Now Playing's is 40 wide when [wideNowPlaying]).
+/// A 26 × 25 chip for any task (Now Playing's is 40 wide when [wideNowPlaying]).
 Widget buildTaskChip(DashboardTask task, {bool wideNowPlaying = false}) {
   return switch (task) {
     NowPlayingTask() => nowPlayingChip(task, wide: wideNowPlaying),
@@ -50,7 +47,7 @@ Widget buildTaskChip(DashboardTask task, {bool wideNowPlaying = false}) {
   };
 }
 
-/// Lays the expanded card's tiles out inside the 336 × 112 canvas and moves
+/// Lays the expanded card's tiles out inside the 348 × 124 canvas and moves
 /// them between layouts: a tile whose slot changes glides to its new rectangle
 /// (240 ms, the shell's expand curve); a new tile drops in from 8 px above
 /// (220 ms); a removed tile fades and shrinks away (140 ms). The card itself
@@ -128,6 +125,7 @@ class _TileDeckState extends State<TileDeck> {
     final layout = widget.layout;
     final switcher = layout.switcher;
     final slot2 = layout.tiles.length > 1 ? layout.tiles[1] : null;
+    final stackedMedia = layout.mode == DashboardMode.nowPlayingOnly || layout.switcher != null;
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -144,7 +142,7 @@ class _TileDeckState extends State<TileDeck> {
                   opacity: v,
                   child: Transform.scale(scale: 0.95 + 0.05 * v, child: child),
                 ),
-                child: _TileBody(placement: ghost.placement, actions: widget.actions),
+                child: _TileBody(placement: ghost.placement, actions: widget.actions, stackedMedia: stackedMedia),
               ),
             ),
           ),
@@ -153,6 +151,7 @@ class _TileDeckState extends State<TileDeck> {
             key: ValueKey(placement.task.id),
             placement: placement,
             actions: widget.actions,
+            stackedMedia: stackedMedia,
             promotion: _promotions[placement.task.id] ?? 0,
           ),
         // Swiping across the second slot pages the queue, like the switcher.
@@ -179,7 +178,15 @@ class _TileDeckState extends State<TileDeck> {
 }
 
 class _AnimatedTile extends StatelessWidget {
-  const _AnimatedTile({super.key, required this.placement, required this.actions, this.promotion = 0});
+  const _AnimatedTile({
+    super.key,
+    required this.placement,
+    required this.actions,
+    this.promotion = 0,
+    this.stackedMedia = false,
+  });
+
+  final bool stackedMedia;
 
   final TilePlacement placement;
   final DashboardActions actions;
@@ -209,8 +216,10 @@ class _AnimatedTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _TileBody(placement: placement, actions: actions),
-            Positioned.fill(child: IgnorePointer(child: _RimPulse(token: promotion))),
+            _TileBody(placement: placement, actions: actions, stackedMedia: stackedMedia),
+            Positioned.fill(
+              child: IgnorePointer(child: _RimPulse(token: promotion)),
+            ),
           ],
         ),
       ),
@@ -258,7 +267,7 @@ class _RimPulseState extends State<_RimPulse> with SingleTickerProviderStateMixi
         final alpha = v < peak ? 0.45 * (v / peak) : 0.45 * (1 - (v - peak) / (1 - peak));
         return DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(color: const Color(0xFFFF9F0A).withValues(alpha: alpha), width: 1),
           ),
         );
@@ -268,10 +277,12 @@ class _RimPulseState extends State<_RimPulse> with SingleTickerProviderStateMixi
 }
 
 /// The tile itself, laid out at its target size and clipped to whatever box it
-/// is currently gliding through; when its size class changes (86 → 48 → 34) the
+/// is currently gliding through; when its size class changes (98 → 54 → 40) the
 /// old layout cross-fades into the new one (140 ms).
 class _TileBody extends StatelessWidget {
-  const _TileBody({required this.placement, required this.actions});
+  const _TileBody({required this.placement, required this.actions, this.stackedMedia = false});
+
+  final bool stackedMedia;
 
   final TilePlacement placement;
   final DashboardActions actions;
@@ -280,6 +291,7 @@ class _TileBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final rect = placement.rect;
     final size = placement.size;
+    final atBottom = rect.bottom >= dashboardCanvasHeight - 0.5;
     return ClipRect(
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 140),
@@ -300,7 +312,12 @@ class _TileBody extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => actions.onTaskTap(placement.task, placement.rect),
-                child: buildTaskTile(placement.task, size, rect.width, actions),
+                child: TileCorners(
+                  bottomLeft: atBottom && rect.left <= 0.5,
+                  bottomRight: atBottom && rect.right >= dashboardCanvasWidth - 0.5,
+                  stackedMedia: stackedMedia,
+                  child: buildTaskTile(placement.task, size, rect.width, actions),
+                ),
               ),
             ),
           ),
@@ -310,9 +327,18 @@ class _TileBody extends StatelessWidget {
   }
 }
 
-/// The 64 × 34 control beside the second slot: the next task's glyph, how many
-/// more are queued, a chevron, and pager dots. Click it (or swipe the slot) to
-/// bring the next task into view.
+/// The accent a task kind is drawn in (the pager's glyph).
+Color _accentForTask(DashboardTask task) => switch (task.kind) {
+  DashboardTaskKind.nowPlaying => DashColors.textPrimary,
+  DashboardTaskKind.download => DashColors.download,
+  DashboardTaskKind.downloadDone => DashColors.charging,
+  DashboardTaskKind.timer => DashColors.warning,
+  DashboardTaskKind.stopwatch => DashColors.stopwatch,
+};
+
+/// The 64 × 40 control beside the second slot: the next task's glyph, how many
+/// more are queued, a chevron, and up to six pager dots. Click it (or swipe the
+/// slot) to bring the next task into view.
 class QueueSwitcher extends StatelessWidget {
   const QueueSwitcher({super.key, required this.spec, required this.onPressed});
 
@@ -321,57 +347,65 @@ class QueueSwitcher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dots = spec.pageCount.clamp(1, 4);
+    final dots = spec.pageCount.clamp(1, maxQueuedTasks);
+    final active = spec.pageIndex.clamp(0, dots - 1);
+    final radius = dashboardCorners(bottomRight: true);
     return Semantics(
       button: true,
       label: '${spec.hiddenCount} more ${spec.hiddenCount == 1 ? 'task' : 'tasks'}. Show next.',
       excludeSemantics: true,
       onTap: onPressed,
       child: PressFeedback(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: radius,
         child: Material(
-          color: _chipFill,
+          color: DashColors.pager,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+            borderRadius: radius,
+            side: const BorderSide(color: Color(0x1FFFFFFF)),
           ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             onTap: onPressed,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              padding: const EdgeInsets.fromLTRB(4, 7, 4, 6),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(glyphForTask(spec.next), size: 14, color: Colors.white),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(glyphForTask(spec.next), size: 14, color: _accentForTask(spec.next)),
+                        const SizedBox(width: 3),
+                        Text(
                           '+${spec.hiddenCount}',
-                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            color: DashColors.textPrimary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                           maxLines: 1,
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.chevron_right, size: 11, color: _secondaryText),
-                    ],
+                        const SizedBox(width: 1),
+                        const Icon(Icons.chevron_right, size: 11, color: DashColors.textSecondary),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 2),
                   Row(
+                    key: const ValueKey('pager-dots'),
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       for (var i = 0; i < dots; i++) ...[
                         if (i > 0) const SizedBox(width: 3),
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 140),
-                          width: 3,
-                          height: 3,
+                          width: 3.5,
+                          height: 3.5,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: i == spec.pageIndex.clamp(0, dots - 1) ? Colors.white : _mutedText,
+                            color: i == active ? Colors.white : const Color(0x42FFFFFF),
                           ),
                         ),
                       ],

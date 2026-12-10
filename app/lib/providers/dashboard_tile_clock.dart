@@ -1,21 +1,19 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../shell/motion_widgets.dart';
 import 'clock_awareness_provider.dart';
 import 'dashboard_tasks.dart';
+import 'dashboard_tokens.dart';
 import 'duration_format.dart';
 
-const Color _cardFill = Color(0xFF141416);
-const Color _chipFill = Color(0xFF1C1C1E);
-const Color _buttonFill = Color(0xFF27272A);
-const Color _secondaryText = Color(0xFFA1A1AA);
-const Color _timerAccent = Color(0xFFFF9F0A);
-const Color _stopwatchAccent = Color(0xFFFF6933);
-const Color _cardBorder = Color(0x14FFFFFF); // white 8%
+const Color _barTrack = Color(0x1FFFFFFF); // white 12%
+const Color _hairline = Color(0x14FFFFFF); // white 8%
 const Color _chipBorder = Color(0x1AFFFFFF); // white 10%
-const Color _barTrack = Color(0x24FFFFFF); // white 14%
+
+/// Opacity of progress fills and rings while a timer is paused.
+const double _pausedOpacity = 0.38;
 
 const List<FontFeature> _tabular = [FontFeature.tabularFigures()];
 
@@ -31,21 +29,32 @@ Widget clockTile(DashboardTask task, TileSize size, double width, DashboardActio
     default:
       return SizedBox(width: width, height: size.height);
   }
-  final radius = BorderRadius.circular(size == TileSize.full ? 16 : 14);
   return SizedBox(
     key: const ValueKey('clock-tile'),
     width: width,
     height: size.height,
-    child: Material(
-      type: MaterialType.transparency,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _cardFill,
-          borderRadius: radius,
-          border: Border.all(color: _cardBorder),
-        ),
-        child: ClipRRect(borderRadius: radius, child: content),
-      ),
+    child: Builder(
+      builder: (context) {
+        final radius = TileCorners.of(context, base: size == TileSize.full ? 12 : 10);
+        Widget surface({required bool imminent}) => Material(
+          type: MaterialType.transparency,
+          child: DashSurface(
+            radius: radius,
+            ambient: imminent ? DashColors.warning : null,
+            borderColor: imminent ? DashColors.warning.withValues(alpha: 0.3) : null,
+            child: ClipRRect(borderRadius: radius, child: content),
+          ),
+        );
+        // A timer with a minute or less left, in the primary or full slot, gets an amber rim.
+        if (task is TimerTask && size != TileSize.secondary) {
+          return _Ticking(
+            interval: const Duration(milliseconds: 500),
+            enabled: !task.paused,
+            builder: (_) => surface(imminent: _timerRemaining(task) <= TimerTask.imminentWindow),
+          );
+        }
+        return surface(imminent: false);
+      },
     ),
   );
 }
@@ -62,20 +71,24 @@ Widget clockCollapsedPrimary(DashboardTask task, double width) {
   }
 }
 
-/// The collapsed chip, 26 × 24: a timer or stopwatch glyph.
+/// The collapsed chip, 26 × 25: a timer or stopwatch glyph.
 Widget clockChip(DashboardTask task) {
   final isTimer = task is TimerTask;
   return Container(
     key: const ValueKey('clock-chip'),
     width: 26,
-    height: 24,
+    height: 25,
     alignment: Alignment.center,
     decoration: BoxDecoration(
-      color: _chipFill,
-      borderRadius: BorderRadius.circular(12),
+      color: DashColors.chip,
+      borderRadius: BorderRadius.circular(12.5),
       border: Border.all(color: _chipBorder),
     ),
-    child: Icon(isTimer ? Icons.timer_outlined : Icons.av_timer, size: 14, color: isTimer ? _timerAccent : _stopwatchAccent),
+    child: Icon(
+      isTimer ? Icons.timer_outlined : Icons.av_timer,
+      size: 15,
+      color: isTimer ? DashColors.warning : DashColors.stopwatch,
+    ),
   );
 }
 
@@ -144,13 +157,16 @@ double _timerFraction(TimerTask task) {
 
 String _timerTitle(TimerTask task) => task.timer.title.isEmpty ? 'Timer' : task.timer.title;
 
-class _Button extends StatelessWidget {
+/// A pill or circle button that keeps its taps (the deck opens the task's own
+/// card for taps anywhere else), lightens on hover and dips on press.
+class _Button extends StatefulWidget {
   const _Button({
     required this.label,
     required this.onTap,
     required this.width,
     required this.height,
     required this.color,
+    this.hoverColor,
     required this.child,
   });
 
@@ -159,27 +175,48 @@ class _Button extends StatelessWidget {
   final double width;
   final double height;
   final Color color;
+  final Color? hoverColor;
   final Widget child;
 
   @override
+  State<_Button> createState() => _ButtonState();
+}
+
+class _ButtonState extends State<_Button> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(height / 2);
+    final radius = BorderRadius.circular(widget.height / 2);
+    final hover = widget.hoverColor ?? Color.lerp(widget.color, Colors.white, 0.14)!;
     return Semantics(
       button: true,
-      label: label,
+      label: widget.label,
       excludeSemantics: true,
-      onTap: onTap,
-      child: PressFeedback(
-        borderRadius: radius,
+      onTap: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Container(
-            width: width,
-            height: height,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: color, borderRadius: radius),
-            child: child,
+          onTap: widget.onTap,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          child: AnimatedScale(
+            scale: _pressed ? 0.96 : 1.0,
+            duration: Duration(milliseconds: _pressed ? 80 : 120),
+            curve: Curves.easeOut,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: widget.width,
+              height: widget.height,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: _hovered ? hover : widget.color, borderRadius: radius),
+              child: widget.child,
+            ),
           ),
         ),
       ),
@@ -200,37 +237,51 @@ class _TextButtonLabel extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: FittedBox(
         fit: BoxFit.scaleDown,
-        child: Text(text, maxLines: 1, style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.w600)),
+        child: Text(
+          text,
+          maxLines: 1,
+          style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.w600),
+        ),
       ),
     );
   }
 }
 
-class _Dot extends StatelessWidget {
-  const _Dot();
+/// The round Cancel button (a timer's), 30 px on the large cards and 28 px on
+/// the slim row; hovering tints it toward critical.
+class _CancelButton extends StatelessWidget {
+  const _CancelButton({required this.dim, required this.onTap});
+
+  final double dim;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 3),
-      child: Text('\u00B7', maxLines: 1, style: TextStyle(color: _secondaryText, fontSize: 12)),
+    return _Button(
+      label: 'Cancel timer',
+      width: dim,
+      height: dim,
+      color: DashColors.control,
+      hoverColor: Color.alphaBlend(DashColors.critical.withValues(alpha: 0.18), DashColors.controlHover),
+      onTap: onTap,
+      child: Icon(Icons.close_rounded, size: dim >= 30 ? 16 : 14, color: DashColors.textPrimary),
     );
   }
 }
 
+/// A thin progress line: [track] white 12%, [color] fill, easing to new values.
 class _Bar extends StatelessWidget {
-  const _Bar({required this.fraction, required this.height, required this.color, this.radius = 0});
+  const _Bar({required this.fraction, required this.height, required this.color});
 
   final double fraction;
   final double height;
   final Color color;
-  final double radius;
 
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(height / 2),
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: fraction, end: fraction),
           duration: const Duration(milliseconds: 250),
@@ -243,11 +294,70 @@ class _Bar extends StatelessWidget {
                 const ColoredBox(color: _barTrack),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(widthFactor: value.clamp(0.0, 1.0), heightFactor: 1, child: ColoredBox(color: color)),
+                  child: FractionallySizedBox(
+                    widthFactor: value.clamp(0.0, 1.0),
+                    heightFactor: 1,
+                    child: ColoredBox(color: color),
+                  ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A static hairline standing in for a progress bar on the stopwatch (it has
+/// no end to count toward).
+class _Hairline extends StatelessWidget {
+  const _Hairline({required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(color: _hairline, borderRadius: BorderRadius.circular(height / 2)),
+      child: SizedBox(height: height),
+    );
+  }
+}
+
+/// "·" between a title and a time, sized to match them.
+class _Dot extends StatelessWidget {
+  const _Dot(this.fontSize);
+
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        '·',
+        maxLines: 1,
+        style: TextStyle(color: DashColors.textSecondary, fontSize: fontSize, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+/// The muted "Paused" note next to a frozen time.
+class _PausedNote extends StatelessWidget {
+  const _PausedNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Flexible(
+      child: Padding(
+        padding: EdgeInsets.only(left: 6),
+        child: Text(
+          'Paused',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: DashColors.textMuted, fontSize: 11, fontWeight: FontWeight.w400, height: 13 / 11),
         ),
       ),
     );
@@ -264,39 +374,32 @@ class _TimerTile extends StatelessWidget {
   final TileSize size;
   final DashboardActions actions;
 
-  Widget _time(double fontSize, Color color) {
+  Color get _timeColor => task.paused ? DashColors.textSecondary : DashColors.textPrimary;
+
+  Widget _time(TextStyle style) {
     return _Ticking(
       interval: _timerTick,
       enabled: !task.paused,
-      builder: (_) => Text(
-        formatTimerDuration(_timerRemaining(task)),
-        maxLines: 1,
-        style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.w600, fontFeatures: _tabular),
-      ),
+      builder: (_) => Text(formatTimerDuration(_timerRemaining(task)), maxLines: 1, style: style),
     );
   }
 
-  Widget _bar(double height, {double radius = 0}) {
+  Widget _bar(double height) {
+    final color = task.paused ? DashColors.warning.withValues(alpha: _pausedOpacity) : DashColors.warning;
     return _Ticking(
       interval: _timerTick,
       enabled: !task.paused,
-      builder: (_) => _Bar(fraction: _timerFraction(task), height: height, color: _timerAccent, radius: radius),
+      builder: (_) => _Bar(fraction: _timerFraction(task), height: height, color: color),
     );
   }
 
-  Widget _cancel(double dim) {
-    return _Button(
-      label: 'Cancel timer',
-      width: dim,
-      height: dim,
-      color: _buttonFill,
-      onTap: () {
-        actions.onTimerCancel(task);
-        actions.onInteraction();
-      },
-      child: Icon(Icons.close_rounded, size: dim >= 30 ? 16 : 14, color: Colors.white),
-    );
-  }
+  Widget _cancel(double dim) => _CancelButton(
+    dim: dim,
+    onTap: () {
+      actions.onTimerCancel(task);
+      actions.onInteraction();
+    },
+  );
 
   void _togglePause() {
     if (task.paused) {
@@ -312,7 +415,7 @@ class _TimerTile extends StatelessWidget {
       label: task.paused ? 'Resume timer' : 'Pause timer',
       width: width,
       height: 30,
-      color: _timerAccent,
+      color: DashColors.warning,
       onTap: _togglePause,
       child: _TextButtonLabel(task.paused ? 'Resume' : 'Pause', Colors.black),
     );
@@ -323,25 +426,22 @@ class _TimerTile extends StatelessWidget {
       label: task.paused ? 'Resume timer' : 'Pause timer',
       width: 28,
       height: 28,
-      color: _timerAccent,
+      color: DashColors.warning,
       onTap: _togglePause,
       child: Icon(task.paused ? Icons.play_arrow_rounded : Icons.pause_rounded, size: 16, color: Colors.black),
     );
   }
 
-  Widget _titleAndTime({required double titleSize, required double timeSize, required Color timeColor}) {
+  /// "Pasta · 00:01:30" (and "Paused" when frozen): the title gives way first.
+  Widget _titleAndTime({required TextStyle titleStyle, required TextStyle timeStyle, required double dotSize}) {
     return Row(
       children: [
         Flexible(
-          child: Text(
-            _timerTitle(task),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Colors.white, fontSize: titleSize, fontWeight: FontWeight.w500),
-          ),
+          child: Text(_timerTitle(task), maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
         ),
-        const _Dot(),
-        _time(timeSize, timeColor),
+        _Dot(dotSize),
+        _time(timeStyle),
+        if (task.paused) const _PausedNote(),
       ],
     );
   }
@@ -350,81 +450,98 @@ class _TimerTile extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (size) {
       case TileSize.full:
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 30,
-                child: Row(
-                  children: [
-                    const Icon(Icons.timer_outlined, size: 14, color: _timerAccent),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _timerTitle(task),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _secondaryText, fontSize: 12),
-                      ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              left: 12,
+              right: 12,
+              top: 12,
+              height: 17,
+              child: Row(
+                children: [
+                  const Icon(Icons.timer_outlined, size: 13, color: DashColors.warning),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      _timerTitle(task),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DashType.titleLg.copyWith(color: DashColors.textSecondary),
                     ),
-                    _cancel(30),
-                    const SizedBox(width: 8),
-                    _pausePill(68),
-                  ],
-                ),
+                  ),
+                  if (task.paused) const _PausedNote(),
+                ],
               ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(fit: BoxFit.scaleDown, child: _time(24, task.paused ? _secondaryText : Colors.white)),
-                ),
+            ),
+            Positioned(
+              left: 12,
+              right: 128,
+              top: 32,
+              height: 30,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: _time(DashType.heroClock.copyWith(color: _timeColor)),
               ),
-              _bar(4, radius: 2),
-            ],
-          ),
+            ),
+            Positioned(
+              right: 10,
+              top: 26,
+              child: Row(children: [_cancel(30), const SizedBox(width: 8), _pausePill(68)]),
+            ),
+            Positioned(left: 12, right: 12, top: 78, height: 4, child: _bar(4)),
+          ],
         );
       case TileSize.primary:
         return Stack(
           fit: StackFit.expand,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                children: [
-                  const Icon(Icons.timer_outlined, size: 14, color: _timerAccent),
-                  const SizedBox(width: 6),
-                  Expanded(child: _titleAndTime(titleSize: 13, timeSize: 17, timeColor: task.paused ? _secondaryText : Colors.white)),
-                  const SizedBox(width: 8),
-                  _cancel(30),
-                  const SizedBox(width: 6),
-                  _pausePill(60),
-                ],
+            const Positioned(left: 10, top: 14, child: Icon(Icons.timer_outlined, size: 14, color: DashColors.warning)),
+            Positioned(
+              left: 30,
+              right: 118,
+              top: 12,
+              height: 18,
+              child: _titleAndTime(
+                titleStyle: DashType.primaryTimer,
+                timeStyle: DashType.primaryTimer.copyWith(color: _timeColor),
+                dotSize: 16,
               ),
             ),
-            Positioned(left: 0, right: 0, bottom: 0, child: _bar(3)),
+            Positioned(
+              right: 10,
+              top: 8,
+              child: Row(children: [_cancel(30), const SizedBox(width: 6), _pausePill(64)]),
+            ),
+            Positioned(left: 10, right: 10, top: 45, height: 3, child: _bar(3)),
           ],
         );
       case TileSize.secondary:
+        final timeStyle = DashType.title.copyWith(
+          color: task.paused ? DashColors.textSecondary : DashColors.warning,
+          fontFeatures: _tabular,
+        );
         return Stack(
           fit: StackFit.expand,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              child: Row(
-                children: [
-                  const Icon(Icons.timer_outlined, size: 14, color: _timerAccent),
-                  const SizedBox(width: 4),
-                  Expanded(child: _titleAndTime(titleSize: 12, timeSize: 13, timeColor: task.paused ? _secondaryText : _timerAccent)),
-                  const SizedBox(width: 4),
-                  _cancel(28),
-                  const SizedBox(width: 4),
-                  _pauseRound(),
-                ],
+            const Positioned(left: 10, top: 9, child: Icon(Icons.timer_outlined, size: 18, color: DashColors.warning)),
+            Positioned(
+              left: 34,
+              right: 78,
+              top: 3,
+              height: 28,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _titleAndTime(titleStyle: DashType.title, timeStyle: timeStyle, dotSize: 12),
               ),
             ),
-            Positioned(left: 0, right: 0, bottom: 0, child: _bar(2.5)),
+            Positioned(
+              right: 10,
+              top: 3,
+              child: Row(children: [_cancel(28), const SizedBox(width: 6), _pauseRound()]),
+            ),
+            Positioned(left: 10, right: 10, top: 35, height: 2, child: _bar(2)),
           ],
         );
     }
@@ -443,13 +560,18 @@ class _StopwatchTile extends StatelessWidget {
 
   int get _lapNumber => task.stopwatch.laps.length + 1;
 
-  Widget _time(double fontSize, Color color) {
+  Widget _time(TextStyle style) {
     return _Ticking(
       interval: _stopwatchTick,
-      builder: (_) => Text(
-        formatStopwatchDuration(task.stopwatch.currentElapsed()),
-        maxLines: 1,
-        style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.w600, fontFeatures: _tabular),
+      builder: (_) => Text(formatStopwatchDuration(task.stopwatch.currentElapsed()), maxLines: 1, style: style),
+    );
+  }
+
+  Widget _lapNote() {
+    return Flexible(
+      child: Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: Text('Lap $_lapNumber', maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.caption),
       ),
     );
   }
@@ -466,21 +588,33 @@ class _StopwatchTile extends StatelessWidget {
       label: 'Lap',
       width: width,
       height: height,
-      color: _buttonFill,
+      color: DashColors.control,
+      hoverColor: DashColors.controlHover,
       onTap: () => _run(ClockAwarenessControl.lap),
-      child: _TextButtonLabel('Lap', Colors.white, fontSize: fontSize),
+      child: _TextButtonLabel('Lap', DashColors.textPrimary, fontSize: fontSize),
     );
   }
 
-  Widget _stopButton(double width, double height, {double fontSize = 12}) {
+  Widget _stopButton(double width, double height) {
     return _Button(
       label: 'Stop stopwatch',
       width: width,
       height: height,
-      color: _stopwatchAccent,
+      color: DashColors.stopwatch,
       onTap: () => _run(ClockAwarenessControl.stop),
       // Black on this orange reads far better than white.
-      child: _TextButtonLabel('Stop', Colors.black, fontSize: fontSize),
+      child: _TextButtonLabel('Stop', Colors.black),
+    );
+  }
+
+  Widget _stopRound() {
+    return _Button(
+      label: 'Stop stopwatch',
+      width: 28,
+      height: 28,
+      color: DashColors.stopwatch,
+      onTap: () => _run(ClockAwarenessControl.stop),
+      child: const Icon(Icons.stop_rounded, size: 16, color: Colors.black),
     );
   }
 
@@ -488,99 +622,95 @@ class _StopwatchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (size) {
       case TileSize.full:
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 30,
-                child: Row(
-                  children: [
-                    const Icon(Icons.av_timer, size: 14, color: _stopwatchAccent),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Stopwatch · Lap $_lapNumber',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _secondaryText, fontSize: 11),
-                      ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              left: 12,
+              right: 12,
+              top: 12,
+              height: 17,
+              child: Row(
+                children: [
+                  const Icon(Icons.av_timer, size: 13, color: DashColors.stopwatch),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Stopwatch',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DashType.titleLg.copyWith(color: DashColors.textSecondary),
                     ),
-                    _lapButton(52, 30),
-                    const SizedBox(width: 6),
-                    _stopButton(58, 30),
-                  ],
-                ),
+                  ),
+                  _lapNote(),
+                ],
               ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(fit: BoxFit.scaleDown, child: _time(24, Colors.white)),
-                ),
+            ),
+            Positioned(
+              left: 12,
+              right: 128,
+              top: 32,
+              height: 30,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: _time(DashType.heroClock),
               ),
-            ],
-          ),
+            ),
+            Positioned(
+              right: 10,
+              top: 26,
+              child: Row(children: [_lapButton(52, 30), const SizedBox(width: 6), _stopButton(58, 30)]),
+            ),
+            const Positioned(left: 12, right: 12, top: 78, height: 2, child: _Hairline(height: 2)),
+          ],
         );
       case TileSize.primary:
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            children: [
-              const Icon(Icons.av_timer, size: 14, color: _stopwatchAccent),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Row(
-                  children: [
-                    _time(17, Colors.white),
-                    const _Dot(),
-                    Flexible(
-                      child: Text(
-                        'Lap $_lapNumber',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _secondaryText, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _lapButton(48, 30),
-              const SizedBox(width: 6),
-              _stopButton(52, 30),
-            ],
-          ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned(left: 10, top: 14, child: Icon(Icons.av_timer, size: 14, color: DashColors.stopwatch)),
+            Positioned(
+              left: 30,
+              right: 118,
+              top: 12,
+              height: 18,
+              child: Row(children: [_time(DashType.primaryTimer), _lapNote()]),
+            ),
+            Positioned(
+              right: 10,
+              top: 8,
+              child: Row(children: [_lapButton(48, 30), const SizedBox(width: 6), _stopButton(54, 30)]),
+            ),
+          ],
         );
       case TileSize.secondary:
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Row(
-            children: [
-              const Icon(Icons.av_timer, size: 14, color: _stopwatchAccent),
-              const SizedBox(width: 4),
-              Expanded(
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned(left: 10, top: 9, child: Icon(Icons.av_timer, size: 18, color: DashColors.stopwatch)),
+            Positioned(
+              left: 34,
+              right: 90,
+              top: 3,
+              height: 28,
+              child: Align(
+                alignment: Alignment.centerLeft,
                 child: Row(
                   children: [
-                    _time(13, _stopwatchAccent),
-                    const _Dot(),
-                    Flexible(
-                      child: Text(
-                        'Lap $_lapNumber',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _secondaryText, fontSize: 12),
-                      ),
-                    ),
+                    _time(DashType.title.copyWith(color: DashColors.stopwatch, fontFeatures: _tabular)),
+                    _lapNote(),
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
-              _lapButton(42, 28, fontSize: 11),
-              const SizedBox(width: 4),
-              _stopButton(46, 28, fontSize: 11),
-            ],
-          ),
+            ),
+            Positioned(
+              right: 10,
+              top: 3,
+              child: Row(children: [_lapButton(44, 28, fontSize: 11.5), const SizedBox(width: 6), _stopRound()]),
+            ),
+            const Positioned(left: 10, right: 10, top: 35, height: 2, child: _Hairline(height: 2)),
+          ],
         );
     }
   }
@@ -589,22 +719,48 @@ class _StopwatchTile extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Collapsed primary
 
+/// A ring that fills clockwise from the top.
+class _RingPainter extends CustomPainter {
+  const _RingPainter({required this.fraction, required this.color});
+
+  final double fraction;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 1.8;
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(rect, 0, math.pi * 2, false, paint..color = _barTrack);
+    final sweep = math.pi * 2 * fraction.clamp(0.0, 1.0);
+    if (sweep > 0) canvas.drawArc(rect, -math.pi / 2, sweep, false, paint..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.fraction != fraction || old.color != color;
+}
+
 class _CollapsedRow extends StatelessWidget {
   const _CollapsedRow({
     required this.width,
-    required this.icon,
+    required this.leading,
     required this.color,
     required this.label,
     required this.semantics,
     required this.time,
+    this.paused = false,
   });
 
   final double width;
-  final IconData icon;
+  final Widget leading;
   final Color color;
   final String label;
   final String semantics;
-  final Widget time;
+  final String time;
+  final bool paused;
 
   @override
   Widget build(BuildContext context) {
@@ -619,17 +775,30 @@ class _CollapsedRow extends StatelessWidget {
           excludeSemantics: true,
           child: Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              SizedBox(width: 15, height: 15, child: leading),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+                  style: DashType.title.copyWith(color: paused ? DashColors.textSecondary : DashColors.textPrimary),
                 ),
               ),
-              time,
+              if (paused) ...[
+                const Icon(Icons.pause_rounded, size: 10, color: DashColors.textSecondary),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                time,
+                maxLines: 1,
+                style: TextStyle(
+                  color: paused ? DashColors.textSecondary : color,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: _tabular,
+                ),
+              ),
             ],
           ),
         ),
@@ -652,17 +821,15 @@ class _CollapsedTimer extends StatelessWidget {
       enabled: !task.paused,
       builder: (_) {
         final text = formatTimerDuration(_timerRemaining(task));
+        final ringColor = task.paused ? DashColors.warning.withValues(alpha: _pausedOpacity) : DashColors.warning;
         return _CollapsedRow(
           width: width,
-          icon: Icons.timer_outlined,
-          color: _timerAccent,
+          leading: CustomPaint(painter: _RingPainter(fraction: _timerFraction(task), color: ringColor)),
+          color: DashColors.warning,
           label: title,
-          semantics: '$title, $text remaining.',
-          time: Text(
-            text,
-            maxLines: 1,
-            style: const TextStyle(color: _timerAccent, fontSize: 12, fontWeight: FontWeight.w600, fontFeatures: _tabular),
-          ),
+          semantics: task.paused ? '$title, paused, $text remaining.' : '$title, $text remaining.',
+          time: text,
+          paused: task.paused,
         );
       },
     );
@@ -683,15 +850,11 @@ class _CollapsedStopwatch extends StatelessWidget {
         final text = formatStopwatchDuration(task.stopwatch.currentElapsed());
         return _CollapsedRow(
           width: width,
-          icon: Icons.av_timer,
-          color: _stopwatchAccent,
+          leading: const Icon(Icons.av_timer, size: 15, color: DashColors.stopwatch),
+          color: DashColors.stopwatch,
           label: 'Stopwatch',
           semantics: 'Stopwatch, $text elapsed.',
-          time: Text(
-            text,
-            maxLines: 1,
-            style: const TextStyle(color: _stopwatchAccent, fontSize: 12, fontWeight: FontWeight.w600, fontFeatures: _tabular),
-          ),
+          time: text,
         );
       },
     );

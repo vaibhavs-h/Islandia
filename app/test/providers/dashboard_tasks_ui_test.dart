@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:islandia/providers/battery_provider.dart';
 import 'package:islandia/providers/clock_awareness_provider.dart';
 import 'package:islandia/providers/dashboard_activity.dart';
+import 'package:islandia/providers/dashboard_deck.dart';
+import 'package:islandia/providers/dashboard_layout.dart';
 import 'package:islandia/providers/dashboard_tasks.dart';
 import 'package:islandia/providers/download_provider.dart';
 import 'package:islandia/providers/now_playing_provider.dart';
@@ -238,6 +240,72 @@ void main() {
       expect(interactions, greaterThan(0), reason: 'paging restarts the auto-collapse clock');
       expect(tester.takeException(), isNull);
       await teardown(tester);
+    });
+
+    group('queue pager', () {
+      Future<void> pumpPager(WidgetTester tester, int pageIndex, int pageCount, {VoidCallback? onPressed}) {
+        return tester.pumpWidget(
+          MaterialApp(
+            home: Material(
+              color: Colors.black,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 64,
+                  height: 40,
+                  child: QueueSwitcher(
+                    spec: SwitcherPlacement(
+                      rect: const Rect.fromLTWH(284, 84, 64, 40),
+                      hiddenCount: pageCount - 1,
+                      next: _music(),
+                      pageIndex: pageIndex,
+                      pageCount: pageCount,
+                    ),
+                    onPressed: onPressed ?? () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      List<Color> dotColors(WidgetTester tester) {
+        final dots = find.descendant(
+          of: find.byKey(const ValueKey('pager-dots')),
+          matching: find.byType(AnimatedContainer),
+        );
+        return [
+          for (final e in dots.evaluate())
+            ((e.widget as AnimatedContainer).decoration! as BoxDecoration).color!,
+        ];
+      }
+
+      testWidgets('shows one dot per queued task, up to six, with the active one white', (tester) async {
+        await pumpPager(tester, 1, 3);
+        expect(dotColors(tester), [const Color(0x42FFFFFF), Colors.white, const Color(0x42FFFFFF)]);
+        expect(tester.getSize(find.byType(QueueSwitcher)), const Size(64, 40));
+
+        await pumpPager(tester, 5, 6);
+        expect(dotColors(tester).length, 6);
+        expect(dotColors(tester).last, Colors.white);
+
+        await pumpPager(tester, 0, 9);
+        expect(dotColors(tester).length, 6, reason: 'capped at six');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('shows +N, the next task glyph, and is tappable', (tester) async {
+        var taps = 0;
+        await pumpPager(tester, 0, 3, onPressed: () => taps++);
+        expect(find.text('+2'), findsOneWidget);
+        expect(find.byIcon(Icons.music_note), findsOneWidget);
+        await tester.tap(find.byType(QueueSwitcher));
+        expect(taps, 1);
+        await pumpPager(tester, 0, 2);
+        expect(find.text('+1'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
     });
 
     testWidgets('a task ending while open lets its tile leave without errors', (tester) async {

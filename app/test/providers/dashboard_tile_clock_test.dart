@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islandia/providers/clock_awareness_provider.dart';
 import 'package:islandia/providers/dashboard_tasks.dart';
+import 'package:islandia/providers/dashboard_tokens.dart';
 import 'package:islandia/providers/dashboard_tile_clock.dart';
 
 final _t0 = DateTime(2026, 1, 1);
@@ -124,7 +125,8 @@ void main() {
     testWidgets('stopwatch shows time, lap number and both buttons', (tester) async {
       await _pumpWidget(tester, clockTile(_stopwatch, TileSize.full, 336, DashboardActions.none));
       expect(find.text('01:23.45'), findsOneWidget);
-      expect(find.text('Stopwatch · Lap 3'), findsOneWidget);
+      expect(find.text('Stopwatch'), findsOneWidget);
+      expect(find.text('Lap 3'), findsOneWidget);
       expect(find.bySemanticsLabel('Lap'), findsOneWidget);
       expect(find.bySemanticsLabel('Stop stopwatch'), findsOneWidget);
       for (final size in [TileSize.primary, TileSize.secondary]) {
@@ -137,10 +139,57 @@ void main() {
       await _unmount(tester);
     });
 
+    testWidgets('a paused timer shows the Paused note at every size', (tester) async {
+      for (final size in TileSize.values) {
+        await _pumpWidget(tester, clockTile(_pausedTimer, size, size == TileSize.secondary ? 268 : 336, DashboardActions.none));
+        expect(find.text('Paused'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await _pumpWidget(tester, clockTile(_running, TileSize.full, 336, DashboardActions.none));
+      expect(find.text('Paused'), findsNothing);
+      await _unmount(tester);
+    });
+
+    testWidgets('the stopwatch offers Lap and Stop only (the Clock bridge has no reset)', (tester) async {
+      await _pumpWidget(tester, clockTile(_stopwatch, TileSize.full, 336, DashboardActions.none));
+      expect(find.text('Lap'), findsOneWidget);
+      expect(find.text('Stop'), findsOneWidget);
+      expect(find.text('Reset'), findsNothing);
+      await _unmount(tester);
+    });
+
     testWidgets('a running timer ticks without leaving timers behind', (tester) async {
       await _pumpWidget(tester, clockTile(_running, TileSize.full, 336, DashboardActions.none));
       await tester.pump(const Duration(seconds: 1));
       expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+  });
+
+  group('clockTile imminent rim', () {
+    DashSurface surfaceOf(WidgetTester tester) => tester.widget<DashSurface>(find.byType(DashSurface));
+
+    for (final size in [TileSize.full, TileSize.primary]) {
+      testWidgets('a timer with 60 s or less left gets the amber rim at ${size.name}', (tester) async {
+        await _pumpWidget(tester, clockTile(_imminent, size, 336, DashboardActions.none));
+        expect(surfaceOf(tester).ambient, DashColors.warning);
+        expect(surfaceOf(tester).borderColor, DashColors.warning.withValues(alpha: 0.3));
+        await _unmount(tester);
+      });
+
+      testWidgets('a timer with more than 60 s left keeps the neutral rim at ${size.name}', (tester) async {
+        await _pumpWidget(tester, clockTile(_running, size, 336, DashboardActions.none));
+        expect(surfaceOf(tester).ambient, isNull);
+        expect(surfaceOf(tester).borderColor, isNull);
+        await _unmount(tester);
+      });
+    }
+
+    testWidgets('the slim row and the stopwatch never get the rim', (tester) async {
+      await _pumpWidget(tester, clockTile(_imminent, TileSize.secondary, 336, DashboardActions.none));
+      expect(surfaceOf(tester).borderColor, isNull);
+      await _pumpWidget(tester, clockTile(_stopwatch, TileSize.full, 336, DashboardActions.none));
+      expect(surfaceOf(tester).borderColor, isNull);
       await _unmount(tester);
     });
   });
@@ -239,10 +288,10 @@ void main() {
 
   group('clockChip', () {
     for (final entry in samples.entries) {
-      testWidgets('${entry.key} chip is 26 x 24', (tester) async {
+      testWidgets('${entry.key} chip is 26 x 25', (tester) async {
         await _pumpWidget(tester, clockChip(entry.value));
         expect(tester.takeException(), isNull);
-        expect(tester.getSize(find.byKey(const ValueKey('clock-chip'))), const Size(26, 24));
+        expect(tester.getSize(find.byKey(const ValueKey('clock-chip'))), const Size(26, 25));
         await _unmount(tester);
       });
     }

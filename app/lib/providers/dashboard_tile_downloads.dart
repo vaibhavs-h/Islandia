@@ -6,35 +6,23 @@ import 'package:flutter/material.dart';
 import '../shell/motion_widgets.dart';
 import 'byte_size_format.dart';
 import 'dashboard_tasks.dart';
-import 'download_activity.dart' show completedSizeText;
+import 'dashboard_tokens.dart';
+import 'download_activity.dart' show completedDetailLine, completedSizeText;
 import 'download_provider.dart';
 
-// ── Palette (matches the dashboard cards) ───────────────────────────────────
-const Color _cardFill = Color(0xFF141416);
-const Color _chipFill = Color(0xFF1C1C1E);
-const Color _buttonFill = Color(0xFF27272A);
-const Color _secondaryText = Color(0xFFA1A1AA);
-const Color _mutedText = Color(0xFF8E8E93);
-const Color _accent = Color(0xFF38BDF8);
-const Color _green = Color(0xFF30D158);
-const Color _red = Color(0xFFFF453A);
-
-const Color _cardBorder = Color.fromRGBO(255, 255, 255, 0.08);
-const Color _chipBorder = Color.fromRGBO(255, 255, 255, 0.10);
-const Color _track = Color.fromRGBO(255, 255, 255, 0.14);
-
+const Color _track = Color(0x1FFFFFFF); // white 12%
 const Duration _ease = Duration(milliseconds: 250);
+
+/// How long a finished download is held before it folds away; the hairline
+/// along its bottom edge depletes over exactly this long.
+const Duration downloadDoneHold = Duration(seconds: 5);
 
 /// A transfer ([DownloadTask]) or a just-finished one ([DownloadDoneTask]) as
 /// a tile of the given [size] and [width].
 Widget downloadTile(DashboardTask task, TileSize size, double width, DashboardActions actions) {
   return switch (task) {
     DownloadTask t => _InProgressTile(transfer: t.transfer, size: size, width: width, actions: actions),
-    DownloadDoneTask t => MouseRegion(
-      onEnter: (_) => actions.onDownloadDoneHover(t, true),
-      onExit: (_) => actions.onDownloadDoneHover(t, false),
-      child: _DoneTile(task: t, size: size, width: width, actions: actions),
-    ),
+    DownloadDoneTask t => _DoneTile(task: t, size: size, width: width, actions: actions),
     _ => SizedBox(width: width, height: size.height),
   };
 }
@@ -48,28 +36,24 @@ Widget downloadCollapsedPrimary(DashboardTask task, double width) {
   };
 }
 
-/// The collapsed chip: a progress ring (or a green check when finished),
-/// 26 × 24.
+/// The collapsed chip: a 15 px progress ring (or a charging-green check when
+/// finished) on the chip fill, 26 × 25.
 Widget downloadChip(DashboardTask task) {
   final Widget content = switch (task) {
     DownloadTask t => _Ring(
-      size: 14,
+      size: 15,
       strokeWidth: 2,
       fraction: t.transfer.isIndeterminate ? null : t.transfer.fraction,
       paused: t.transfer.isPaused,
     ),
-    DownloadDoneTask _ => const CheckPop(size: 14, circleColor: _green, checkColor: Colors.white),
+    DownloadDoneTask _ => const CheckPop(size: 15, circleColor: DashColors.charging, checkColor: Colors.white),
     _ => const SizedBox.shrink(),
   };
   return Container(
     width: 26,
-    height: 24,
+    height: 25,
     alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: _chipFill,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: _chipBorder),
-    ),
+    decoration: BoxDecoration(color: DashColors.chip, borderRadius: BorderRadius.circular(12.5)),
     child: content,
   );
 }
@@ -113,139 +97,137 @@ IconData _icon(TransferOperation operation) {
   };
 }
 
-/// Per-size measurements of a tile.
-class _Dims {
-  const _Dims({
-    required this.padH,
-    required this.padV,
-    required this.icon,
-    required this.doneIcon,
-    required this.button,
-    required this.bar,
-    required this.radius,
-    required this.finderW,
-    required this.finderH,
-  });
-
-  final double padH;
-  final double padV;
-  final double icon;
-  final double doneIcon;
-  final double button;
-  final double bar;
-  final double radius;
-  final double finderW;
-  final double finderH;
-
-  static const _Dims full = _Dims(
-    padH: 12,
-    padV: 10,
-    icon: 40,
-    doneIcon: 32,
-    button: 30,
-    bar: 4,
-    radius: 16,
-    finderW: 104,
-    finderH: 30,
-  );
-  static const _Dims primary = _Dims(
-    padH: 10,
-    padV: 6,
-    icon: 28,
-    doneIcon: 24,
-    button: 30,
-    bar: 3,
-    radius: 14,
-    finderW: 98,
-    finderH: 28,
-  );
-  static const _Dims secondary = _Dims(
-    padH: 8,
-    padV: 3,
-    icon: 18,
-    doneIcon: 18,
-    button: 28,
-    bar: 2.5,
-    radius: 14,
-    finderW: 96,
-    finderH: 28,
-  );
-
-  static _Dims of(TileSize size) => switch (size) {
-    TileSize.full => full,
-    TileSize.primary => primary,
-    TileSize.secondary => secondary,
-  };
+/// "142 of 220 MB": both figures in the total's unit, no decimals once the
+/// total is three digits.
+String _compactBytes(int done, int total) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var unit = 0;
+  var scale = 1.0;
+  while (total / scale >= 1024 && unit < units.length - 1) {
+    scale *= 1024;
+    unit++;
+  }
+  final digits = total / scale >= 100 || unit == 0 ? 0 : 1;
+  return '${(done / scale).toStringAsFixed(digits)} of ${(total / scale).toStringAsFixed(digits)} ${units[unit]}';
 }
 
-/// The tile's own surface: fill, 1px hairline border (painted over the content
-/// so it takes no layout space) and rounded clip. [bar], when given, is pinned
-/// flush to the bottom edge.
-class _TileFrame extends StatelessWidget {
-  const _TileFrame({required this.width, required this.size, required this.child, this.bar, this.semanticsLabel});
+TextStyle _tabular(TextStyle style) => style.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+BorderRadius _radiusFor(BuildContext context, TileSize size) =>
+    TileCorners.of(context, base: size == TileSize.full ? 12 : 10);
+
+/// The tile's own surface: [DashSurface] (card fill, lit hairline, optional
+/// ambient wash / rim), clipped to its corners, with [children] positioned in
+/// a Stack. The size comes from [size] and [width].
+class _Frame extends StatelessWidget {
+  const _Frame({
+    required this.width,
+    required this.size,
+    required this.children,
+    this.semanticsLabel,
+    this.ambient,
+    this.borderColor,
+  });
 
   final double width;
   final TileSize size;
-  final Widget child;
-  final Widget? bar;
+  final List<Widget> children;
   final String? semanticsLabel;
+  final Color? ambient;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
-    final dims = _Dims.of(size);
-    final radius = BorderRadius.circular(dims.radius);
+    final radius = _radiusFor(context, size);
     return Semantics(
       container: true,
       label: semanticsLabel,
-      child: Container(
+      child: DashSurface(
+        radius: radius,
+        ambient: ambient,
+        borderColor: borderColor,
         width: width,
         height: size.height,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: _cardFill, borderRadius: radius),
-        foregroundDecoration: BoxDecoration(
+        child: ClipRRect(
           borderRadius: radius,
-          border: Border.all(color: _cardBorder),
-        ),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: dims.padH, vertical: dims.padV),
-                child: child,
-              ),
-            ),
-            if (bar != null) Positioned(left: 0, right: 0, bottom: 0, height: dims.bar, child: bar!),
-          ],
+          child: Stack(fit: StackFit.expand, children: children),
         ),
       ),
     );
   }
 }
 
-/// A horizontal progress bar eased over 250ms. A null [fraction] draws a plain
-/// static bar (no ticker): a transfer of unknown size has nothing to fill.
-class _Bar extends StatelessWidget {
-  const _Bar({
-    super.key,
-    required this.fraction,
-    required this.height,
-    required this.color,
-    this.rounded = true,
-    this.dimmed = false,
-  });
+/// A horizontal progress bar (track white 12%, rounded) with the fill eased
+/// over 250 ms. A null [fraction] is a transfer of unknown size: a segment
+/// sweeps across the track (still, once [still]).
+class _Bar extends StatefulWidget {
+  const _Bar({super.key, required this.fraction, required this.height, required this.color, this.still = false});
 
   final double? fraction;
   final double height;
   final Color color;
-  final bool rounded;
-  final bool dimmed;
+  final bool still;
+
+  @override
+  State<_Bar> createState() => _BarState();
+}
+
+class _BarState extends State<_Bar> with SingleTickerProviderStateMixin {
+  late final AnimationController _sweep = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  bool get _sweeping => widget.fraction == null && !widget.still;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_sweeping) _sweep.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_Bar old) {
+    super.didUpdateWidget(old);
+    if (_sweeping && !_sweep.isAnimating) {
+      _sweep.repeat();
+    } else if (!_sweeping && _sweep.isAnimating) {
+      _sweep.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sweep.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final fill = dimmed ? _mutedText : color;
-    final f = fraction;
+    final f = widget.fraction;
     final Widget body = f == null
-        ? ColoredBox(color: color.withAlpha(90))
+        ? LayoutBuilder(
+            builder: (context, box) {
+              final segment = box.maxWidth * 0.36;
+              return AnimatedBuilder(
+                animation: _sweep,
+                builder: (context, _) {
+                  final x = widget.still ? 0.0 : -segment + (box.maxWidth + segment) * _sweep.value;
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left: x,
+                        top: 0,
+                        bottom: 0,
+                        width: segment,
+                        child: ColoredBox(color: widget.color),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          )
         : TweenAnimationBuilder<double>(
             tween: Tween<double>(end: f.clamp(0.0, 1.0)),
             duration: _ease,
@@ -255,15 +237,15 @@ class _Bar extends StatelessWidget {
               child: FractionallySizedBox(
                 widthFactor: value,
                 heightFactor: 1,
-                child: ColoredBox(color: fill),
+                child: ColoredBox(color: widget.color),
               ),
             ),
           );
     return RepaintBoundary(
       child: SizedBox(
-        height: height,
+        height: widget.height,
         child: ClipRRect(
-          borderRadius: rounded ? BorderRadius.circular(height / 2) : BorderRadius.zero,
+          borderRadius: BorderRadius.circular(widget.height / 2),
           child: ColoredBox(color: _track, child: body),
         ),
       ),
@@ -271,9 +253,9 @@ class _Bar extends StatelessWidget {
   }
 }
 
-/// A circular progress ring, eased over 250ms. Null [fraction] draws a static
-/// full ring in a muted tint (no spinner).
-class _Ring extends StatelessWidget {
+/// A circular progress ring, eased over 250 ms. A null [fraction] draws a
+/// short arc that rotates (held still while [paused]).
+class _Ring extends StatefulWidget {
   const _Ring({required this.size, required this.strokeWidth, required this.fraction, this.paused = false});
 
   final double size;
@@ -282,23 +264,62 @@ class _Ring extends StatelessWidget {
   final bool paused;
 
   @override
+  State<_Ring> createState() => _RingState();
+}
+
+class _RingState extends State<_Ring> with SingleTickerProviderStateMixin {
+  late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  bool get _spinning => widget.fraction == null && !widget.paused;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_spinning) _spin.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_Ring old) {
+    super.didUpdateWidget(old);
+    if (_spinning && !_spin.isAnimating) {
+      _spin.repeat();
+    } else if (!_spinning && _spin.isAnimating) {
+      _spin.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final f = fraction;
-    final color = paused ? _mutedText : _accent;
+    final f = widget.fraction;
+    final color = DashColors.download.withValues(alpha: widget.paused ? 0.4 : 1);
     return RepaintBoundary(
       child: SizedBox(
-        width: size,
-        height: size,
+        width: widget.size,
+        height: widget.size,
         child: f == null
-            ? CustomPaint(
-                painter: _RingPainter(value: 1, color: color.withAlpha(90), strokeWidth: strokeWidth),
+            ? AnimatedBuilder(
+                animation: _spin,
+                builder: (context, _) => CustomPaint(
+                  painter: _RingPainter(
+                    value: 0.28,
+                    start: -math.pi / 2 + _spin.value * math.pi * 2,
+                    color: color,
+                    strokeWidth: widget.strokeWidth,
+                  ),
+                ),
               )
             : TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: f.clamp(0.0, 1.0)),
                 duration: _ease,
                 curve: Curves.easeOutCubic,
                 builder: (context, value, _) => CustomPaint(
-                  painter: _RingPainter(value: value, color: color, strokeWidth: strokeWidth),
+                  painter: _RingPainter(value: value, color: color, strokeWidth: widget.strokeWidth),
                 ),
               ),
       ),
@@ -307,11 +328,12 @@ class _Ring extends StatelessWidget {
 }
 
 class _RingPainter extends CustomPainter {
-  const _RingPainter({required this.value, required this.color, required this.strokeWidth});
+  const _RingPainter({required this.value, required this.color, required this.strokeWidth, this.start = -math.pi / 2});
 
   final double value;
   final Color color;
   final double strokeWidth;
+  final double start;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -327,11 +349,12 @@ class _RingPainter extends CustomPainter {
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..color = color;
-    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * value.clamp(0.0, 1.0), false, arc);
+    canvas.drawArc(rect, start, math.pi * 2 * value.clamp(0.0, 1.0), false, arc);
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) => old.value != value || old.color != color || old.strokeWidth != strokeWidth;
+  bool shouldRepaint(_RingPainter old) =>
+      old.value != value || old.color != color || old.strokeWidth != strokeWidth || old.start != start;
 }
 
 /// The Finder file-type icon for the file, by extension; a plain glyph until
@@ -365,31 +388,9 @@ class _FileIcon extends StatelessWidget {
   }
 }
 
-class _FinderIcon extends StatelessWidget {
-  const _FinderIcon({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: FutureBuilder<Uint8List?>(
-        future: DownloadControl.finderIcon(),
-        builder: (context, snapshot) {
-          final bytes = snapshot.data;
-          if (bytes == null) {
-            return Icon(Icons.folder_open_rounded, color: Colors.white, size: size - 2);
-          }
-          return Image.memory(bytes, width: size, height: size, gaplessPlayback: true);
-        },
-      ),
-    );
-  }
-}
-
-/// A round pause / resume / cancel button. Hover tints it with [hoverTint].
+/// A round pause / resume / cancel button. The fill is [fill] (default the
+/// control grey), [hoverFill] under the pointer; [hoverTint] blends a color at
+/// 18% over the hover fill (cancel goes red). Pressing nudges it to 0.94.
 class _RoundButton extends StatefulWidget {
   const _RoundButton({
     super.key,
@@ -397,6 +398,9 @@ class _RoundButton extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.fill = DashColors.control,
+    this.hoverFill = DashColors.controlHover,
+    this.iconColor = Colors.white,
     this.hoverTint,
   });
 
@@ -404,6 +408,9 @@ class _RoundButton extends StatefulWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final Color fill;
+  final Color hoverFill;
+  final Color iconColor;
   final Color? hoverTint;
 
   @override
@@ -412,34 +419,43 @@ class _RoundButton extends StatefulWidget {
 
 class _RoundButtonState extends State<_RoundButton> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final tint = widget.hoverTint;
-    final fill = _hovered && tint != null ? Color.alphaBlend(tint.withAlpha(46), _buttonFill) : _buttonFill;
-    return PressFeedback(
-      borderRadius: BorderRadius.circular(widget.size / 2),
-      child: Semantics(
-        container: true,
-        button: true,
-        label: widget.label,
-        excludeSemantics: true,
-        onTap: widget.onTap,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
+    final hovered = tint != null ? Color.alphaBlend(tint.withValues(alpha: 0.18), widget.fill) : widget.hoverFill;
+    return Semantics(
+      container: true,
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => setState(() => _pressed = true),
+          onPointerUp: (_) => setState(() => _pressed = false),
+          onPointerCancel: (_) => setState(() => _pressed = false),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
+            child: AnimatedScale(
+              scale: _pressed ? 0.94 : 1,
+              duration: Duration(milliseconds: _pressed ? 80 : 120),
               curve: Curves.easeOut,
-              width: widget.size,
-              height: widget.size,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-              child: Icon(widget.icon, color: Colors.white, size: widget.size >= 30 ? 17 : 15),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+                width: widget.size,
+                height: widget.size,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: _hovered ? hovered : widget.fill, shape: BoxShape.circle),
+                child: Icon(widget.icon, color: widget.iconColor, size: widget.size >= 30 ? 17 : 15),
+              ),
             ),
           ),
         ),
@@ -448,12 +464,12 @@ class _RoundButtonState extends State<_RoundButton> {
   }
 }
 
+/// "Show in Finder": a translucent pill (white 12% fill, 16% hairline).
 class _FinderButton extends StatelessWidget {
-  const _FinderButton({required this.width, required this.height, required this.fontSize, required this.onTap});
+  const _FinderButton({required this.width, required this.height, required this.onTap});
 
   final double width;
   final double height;
-  final double fontSize;
   final VoidCallback onTap;
 
   @override
@@ -477,22 +493,14 @@ class _FinderButton extends StatelessWidget {
               height: height,
               padding: const EdgeInsets.symmetric(horizontal: 6),
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: _buttonFill, borderRadius: BorderRadius.circular(height / 2)),
+              decoration: BoxDecoration(
+                color: const Color(0x1FFFFFFF),
+                borderRadius: BorderRadius.circular(height / 2),
+                border: Border.all(color: const Color(0x29FFFFFF)),
+              ),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const _FinderIcon(size: 14),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Show in Finder',
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
+                child: Text('Show in Finder', maxLines: 1, softWrap: false, style: DashType.body),
               ),
             ),
           ),
@@ -516,15 +524,19 @@ class _InProgressTile extends StatelessWidget {
 
   double? get _fraction => t.isIndeterminate ? null : t.fraction;
 
-  List<Widget> _buttons(_Dims dims, double gap) {
+  /// The pause/resume and cancel buttons the transfer supports, in order.
+  List<Widget> _buttons(double button) {
     return [
-      if (t.isPausable) ...[
-        SizedBox(width: gap),
+      if (t.isPausable)
         _RoundButton(
           key: const ValueKey('dashboard-tile-pause-resume'),
-          size: dims.button,
+          size: button,
           icon: t.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
           label: t.isPaused ? 'Resume download' : 'Pause download',
+          // Paused: a high-contrast Resume (accent circle, dark glyph).
+          fill: t.isPaused ? DashColors.download : DashColors.control,
+          hoverFill: t.isPaused ? const Color(0xFF6FCFF9) : DashColors.controlHover,
+          iconColor: t.isPaused ? const Color(0xFF04141D) : Colors.white,
           onTap: () {
             if (t.isPaused) {
               DownloadControl.resume(t.id);
@@ -534,178 +546,205 @@ class _InProgressTile extends StatelessWidget {
             actions.onInteraction();
           },
         ),
-      ],
-      if (t.isCancellable) ...[
-        SizedBox(width: gap),
+      if (t.isCancellable)
         _RoundButton(
           key: const ValueKey('dashboard-tile-cancel'),
-          size: dims.button,
+          size: button,
           icon: Icons.close_rounded,
           label: 'Cancel download',
-          hoverTint: _red,
+          hoverTint: DashColors.critical,
           onTap: () {
             DownloadControl.cancel(t.id);
             actions.onInteraction();
           },
         ),
-      ],
     ];
   }
 
-  /// "64% · 142.0 MB of 220.0 MB", "Paused · 64%", "Downloading".
-  Widget _meta(double fontSize) {
+  Widget _buttonRow(double button, double gap) {
+    final buttons = _buttons(button);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < buttons.length; i++) ...[if (i > 0) SizedBox(width: gap), buttons[i]],
+      ],
+    );
+  }
+
+  double _buttonsWidth(double button, double gap) {
+    final n = _buttons(button).length;
+    return n == 0 ? 0 : n * button + (n - 1) * gap;
+  }
+
+  /// "64% · 142.0 MB of 220.0 MB", "Paused · 64% · …", "Downloading · Unknown size".
+  Widget _meta(TextStyle base, {required bool compact}) {
     final f = _fraction;
+    final paused = t.isPaused;
+    final accent = paused ? DashColors.textSecondary : DashColors.download;
     final spans = <InlineSpan>[];
     void sep() {
       if (spans.isNotEmpty) spans.add(const TextSpan(text: ' · '));
     }
 
-    if (t.isPaused) spans.add(const TextSpan(text: 'Paused'));
-    if (f != null) {
-      sep();
+    if (paused) {
       spans.add(
-        TextSpan(
-          text: '${_percent(f)}%',
-          style: const TextStyle(color: _accent, fontWeight: FontWeight.w600),
+        const TextSpan(
+          text: 'Paused',
+          style: TextStyle(color: DashColors.textMuted),
         ),
       );
     }
-    if (t.hasByteSizes) {
+    if (f == null) {
       sep();
-      final total = t.totalUnits!;
-      final done = t.completedUnits!.clamp(0, total);
-      spans.add(TextSpan(text: '${formatByteSize(done)} of ${formatByteSize(total)}'));
-    } else if (spans.isEmpty) {
-      spans.add(TextSpan(text: _verb(t.operation)));
+      spans.add(TextSpan(text: '${_verb(t.operation)} · Unknown size'));
+    } else {
+      if (!compact) {
+        sep();
+        spans.add(
+          TextSpan(
+            text: '${_percent(f)}%',
+            style: TextStyle(color: accent, fontWeight: FontWeight.w600),
+          ),
+        );
+      }
+      if (t.hasByteSizes) {
+        sep();
+        final total = t.totalUnits!;
+        final done = t.completedUnits!.clamp(0, total);
+        spans.add(
+          TextSpan(text: compact ? _compactBytes(done, total) : '${formatByteSize(done)} of ${formatByteSize(total)}'),
+        );
+      }
     }
     return Text.rich(
       TextSpan(children: spans),
       maxLines: 1,
       softWrap: false,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: _secondaryText, fontSize: fontSize),
+      style: _tabular(base.copyWith(color: DashColors.textSecondary)),
     );
   }
 
-  Widget _bar(_Dims dims, {required bool rounded}) => _Bar(
+  Widget _bar({required double height}) => _Bar(
     key: const ValueKey('dashboard-tile-bar'),
     fraction: _fraction,
-    height: dims.bar,
-    color: _accent,
-    rounded: rounded,
-    dimmed: t.isPaused,
+    height: height,
+    color: DashColors.download.withValues(alpha: t.isPaused ? 0.4 : 1),
+    still: t.isPaused,
   );
 
   @override
   Widget build(BuildContext context) {
-    final dims = _Dims.of(size);
     final f = _fraction;
     final label =
         '${_verb(t.operation)} ${t.name}${t.isPaused ? ', paused' : ''}${f == null ? '' : ', ${_percent(f)} percent'}.';
-    final icon = _FileIcon(fileName: t.name, fallback: _icon(t.operation), size: dims.icon);
+    final accent = t.isPaused ? DashColors.textSecondary : DashColors.download;
 
     switch (size) {
       case TileSize.full:
-        return _TileFrame(
+        final bw = _buttonsWidth(30, 6);
+        final textRight = bw == 0 ? 12.0 : 12 + bw + 10;
+        return _Frame(
           width: width,
           size: size,
           semanticsLabel: label,
-          child: Row(
-            children: [
-              icon,
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    _meta(11),
-                    const SizedBox(height: 7),
-                    _bar(dims, rounded: true),
-                  ],
-                ),
-              ),
-              ..._buttons(dims, 8),
-            ],
-          ),
+          children: [
+            Positioned(
+              left: 12,
+              top: 16,
+              child: _FileIcon(fileName: t.name, fallback: _icon(t.operation), size: 42),
+            ),
+            Positioned(
+              left: 64,
+              right: textRight,
+              top: 20,
+              child: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.titleLg),
+            ),
+            Positioned(left: 64, right: textRight, top: 40, child: _meta(DashType.body, compact: false)),
+            if (bw > 0) Positioned(right: 12, top: 22, child: _buttonRow(30, 6)),
+            Positioned(left: 12, right: 12, top: 78, height: 4, child: _bar(height: 4)),
+          ],
         );
       case TileSize.primary:
-        return _TileFrame(
+        final bw = _buttonsWidth(30, 6);
+        final textRight = bw == 0 ? 10.0 : 10 + bw + 8;
+        return _Frame(
           width: width,
           size: size,
           semanticsLabel: label,
-          bar: _bar(dims, rounded: false),
-          child: Row(
-            children: [
-              icon,
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+          children: [
+            Positioned(
+              left: 10,
+              top: 8,
+              child: _FileIcon(fileName: t.name, fallback: _icon(t.operation), size: 28),
+            ),
+            Positioned(
+              left: 46,
+              right: textRight,
+              top: 7,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.title),
+                  ),
+                  if (f != null)
                     Text(
-                      t.name,
+                      ' · ${_percent(f)}%',
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                      softWrap: false,
+                      style: _tabular(DashType.title.copyWith(color: accent)),
                     ),
-                    _meta(11),
-                  ],
-                ),
+                ],
               ),
-              ..._buttons(dims, 6),
-            ],
-          ),
+            ),
+            Positioned(left: 46, right: textRight, top: 25, child: _meta(DashType.caption, compact: true)),
+            if (bw > 0) Positioned(right: 10, top: 9, child: _buttonRow(30, 6)),
+            Positioned(left: 10, right: 10, top: 45, height: 3, child: _bar(height: 3)),
+          ],
         );
       case TileSize.secondary:
-        return _TileFrame(
+        final bw = _buttonsWidth(28, 4);
+        final textRight = bw == 0 ? 10.0 : 10 + bw + 8;
+        return _Frame(
           width: width,
           size: size,
           semanticsLabel: label,
-          bar: _bar(dims, rounded: false),
-          child: Row(
-            children: [
-              icon,
-              const SizedBox(width: 6),
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        t.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                      ),
+          children: [
+            Positioned(
+              left: 10,
+              top: 8,
+              child: _FileIcon(fileName: t.name, fallback: _icon(t.operation), size: 18),
+            ),
+            Positioned(
+              left: 36,
+              right: textRight,
+              top: 0,
+              height: 34,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.title),
+                  ),
+                  if (t.isPaused)
+                    Text(
+                      ' · Paused',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: DashType.title.copyWith(color: DashColors.textMuted),
+                    )
+                  else if (f != null)
+                    Text(
+                      ' · ${_percent(f)}%',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: _tabular(DashType.title.copyWith(color: accent)),
                     ),
-                    if (t.isPaused)
-                      const Text(
-                        ' · Paused',
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(color: _secondaryText, fontSize: 12, fontWeight: FontWeight.w500),
-                      )
-                    else if (f != null)
-                      Text(
-                        ' · ${_percent(f)}%',
-                        maxLines: 1,
-                        softWrap: false,
-                        style: const TextStyle(color: _accent, fontSize: 12, fontWeight: FontWeight.w500),
-                      ),
-                  ],
-                ),
+                ],
               ),
-              ..._buttons(dims, 2),
-            ],
-          ),
+            ),
+            if (bw > 0) Positioned(right: 10, top: 3, child: _buttonRow(28, 4)),
+            Positioned(left: 10, right: 10, top: 35, height: 2, child: _bar(height: 2)),
+          ],
         );
     }
   }
@@ -713,7 +752,7 @@ class _InProgressTile extends StatelessWidget {
 
 // ── Finished ────────────────────────────────────────────────────────────────
 
-class _DoneTile extends StatelessWidget {
+class _DoneTile extends StatefulWidget {
   const _DoneTile({required this.task, required this.size, required this.width, required this.actions});
 
   final DownloadDoneTask task;
@@ -721,143 +760,160 @@ class _DoneTile extends StatelessWidget {
   final double width;
   final DashboardActions actions;
 
+  @override
+  State<_DoneTile> createState() => _DoneTileState();
+}
+
+class _DoneTileState extends State<_DoneTile> with SingleTickerProviderStateMixin {
+  /// 0 → 1 over [downloadDoneHold]; the bottom hairline is `1 - value` wide.
+  late final AnimationController _hold = AnimationController(vsync: this, duration: downloadDoneHold)..forward();
+
+  DownloadDoneTask get task => widget.task;
+
+  @override
+  void dispose() {
+    _hold.dispose();
+    super.dispose();
+  }
+
+  void _hover(bool hovering) {
+    if (hovering) {
+      _hold.stop();
+    } else if (!_hold.isCompleted) {
+      _hold.forward();
+    }
+    widget.actions.onDownloadDoneHover(task, hovering);
+  }
+
   void _reveal() {
     final p = task.path;
     if (p != null) DownloadControl.reveal(p);
-    actions.onInteraction();
+    widget.actions.onInteraction();
     // Done with it: let the finished tile fold away now.
-    actions.onDownloadDoneDismiss(task);
+    widget.actions.onDownloadDoneDismiss(task);
   }
 
   @override
   Widget build(BuildContext context) {
-    final dims = _Dims.of(size);
+    final size = widget.size;
     final past = _pastTense(task.operation);
     final bytes = task.sizeBytes;
-    final detail = bytes == null ? past : '$past · ${completedSizeText(bytes)}';
-    final check = CheckPop(size: dims.doneIcon, circleColor: _green, checkColor: Colors.white);
+    final label = '${bytes == null ? past : '$past · ${completedSizeText(bytes)}'}. ${task.name}.';
+    // "220.0 MB · ZIP Archive" (the slim row keeps just the size).
+    final sizeText = bytes == null ? null : completedSizeText(bytes);
+    final detail = size == TileSize.secondary
+        ? (sizeText ?? past)
+        : (completedDetailLine(sizeBytes: bytes, kind: task.kindDescription) ?? past);
     final hasButton = task.path != null;
-    final finder = hasButton
-        ? _FinderButton(
-            width: dims.finderW,
-            height: dims.finderH,
-            fontSize: size == TileSize.full ? 11 : 12,
-            onTap: _reveal,
-          )
-        : null;
-    Widget bar(bool rounded) => _Bar(fraction: 1, height: dims.bar, color: _green, rounded: rounded);
-    final label = '$detail. ${task.name}.';
 
-    switch (size) {
-      case TileSize.full:
-        return _TileFrame(
-          width: width,
-          size: size,
-          semanticsLabel: label,
+    final (double circle, double pad, double barHeight) = switch (size) {
+      TileSize.full => (32, 12, 3),
+      TileSize.primary => (26, 10, 3),
+      TileSize.secondary => (20, 10, 2),
+    };
+    final finderW = size == TileSize.full ? 104.0 : 96.0;
+    final finderH = size == TileSize.full ? 30.0 : 28.0;
+    final textRight = hasButton ? pad + finderW + 8 : pad;
+    final check = CheckPop(size: circle, circleColor: DashColors.charging, checkColor: Colors.white);
+
+    final List<Widget> content = switch (size) {
+      TileSize.full => [
+        Positioned(left: pad, top: 21, child: check),
+        Positioned(
+          left: 56,
+          right: textRight,
+          top: 20,
+          child: Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.titleLg),
+        ),
+        Positioned(
+          left: 56,
+          right: textRight,
+          top: 40,
+          child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.caption),
+        ),
+        if (hasButton) Positioned(right: pad, top: 22, child: _finder(finderW, finderH)),
+      ],
+      TileSize.primary => [
+        Positioned(left: pad, top: 13, child: check),
+        Positioned(
+          left: 44,
+          right: textRight,
+          top: 7,
+          child: Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.title),
+        ),
+        Positioned(
+          left: 44,
+          right: textRight,
+          top: 25,
+          child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.caption),
+        ),
+        if (hasButton) Positioned(right: pad, top: 12, child: _finder(finderW, finderH)),
+      ],
+      TileSize.secondary => [
+        Positioned(left: pad, top: 7, child: check),
+        Positioned(
+          left: 36,
+          right: textRight,
+          top: 0,
+          height: 36,
           child: Row(
             children: [
-              check,
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _secondaryText, fontSize: 11),
-                    ),
-                    const SizedBox(height: 7),
-                    bar(true),
-                  ],
+              Flexible(
+                child: Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.title),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 76),
+                child: Text(
+                  ' · $detail',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: _tabular(DashType.body.copyWith(color: DashColors.textSecondary)),
                 ),
               ),
-              if (finder != null) ...[const SizedBox(width: 8), finder],
             ],
           ),
-        );
-      case TileSize.primary:
-        return _TileFrame(
-          width: width,
-          size: size,
-          semanticsLabel: label,
-          bar: bar(false),
-          child: Row(
-            children: [
-              check,
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        if (hasButton) Positioned(right: pad, top: 4, child: _finder(finderW, finderH)),
+      ],
+    };
+
+    return MouseRegion(
+      onEnter: (_) => _hover(true),
+      onExit: (_) => _hover(false),
+      child: _Frame(
+        width: widget.width,
+        size: size,
+        semanticsLabel: label,
+        ambient: DashColors.charging,
+        borderColor: DashColors.charging.withValues(alpha: 0.3),
+        children: [
+          ...content,
+          // The hold timer: depletes right to left over [downloadDoneHold].
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _hold,
+                builder: (context, _) => Align(
+                  alignment: Alignment.bottomLeft,
+                  child: FractionallySizedBox(
+                    key: const ValueKey('dashboard-tile-hold'),
+                    widthFactor: 1 - _hold.value,
+                    child: SizedBox(
+                      height: barHeight,
+                      child: const ColoredBox(color: DashColors.charging),
                     ),
-                    Text(
-                      detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _secondaryText, fontSize: 11),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              if (finder != null) ...[const SizedBox(width: 6), finder],
-            ],
+            ),
           ),
-        );
-      case TileSize.secondary:
-        return _TileFrame(
-          width: width,
-          size: size,
-          semanticsLabel: label,
-          bar: bar(false),
-          child: Row(
-            children: [
-              check,
-              const SizedBox(width: 6),
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        task.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 84),
-                      child: Text(
-                        ' · $past',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _secondaryText, fontSize: 12, fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (finder != null) ...[const SizedBox(width: 6), finder],
-            ],
-          ),
-        );
-    }
+        ],
+      ),
+    );
   }
+
+  Widget _finder(double w, double h) => _FinderButton(width: w, height: h, onTap: _reveal);
 }
 
 // ── Collapsed pill ──────────────────────────────────────────────────────────
@@ -871,12 +927,14 @@ class _CollapsedProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final f = transfer.isIndeterminate ? null : transfer.fraction;
+    final paused = transfer.isPaused;
+    final textColor = paused ? DashColors.textSecondary : DashColors.textPrimary;
     return SizedBox(
       width: width,
       height: 41,
       child: Semantics(
         label:
-            '${transfer.name}, ${transfer.isPaused
+            '${transfer.name}, ${paused
                 ? 'paused'
                 : f == null
                 ? 'in progress'
@@ -884,27 +942,28 @@ class _CollapsedProgress extends StatelessWidget {
         excludeSemantics: true,
         child: Row(
           children: [
-            _Ring(size: 18, strokeWidth: 2.4, fraction: f, paused: transfer.isPaused),
+            _Ring(size: 16, strokeWidth: 2.2, fraction: f, paused: paused),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 transfer.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+                style: DashType.title.copyWith(color: textColor),
               ),
             ),
+            if (paused) ...[
+              const SizedBox(width: 6),
+              const Icon(Icons.pause_rounded, size: 10, color: DashColors.textSecondary),
+            ],
             if (f != null) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Text(
                 '${_percent(f)}%',
                 maxLines: 1,
                 softWrap: false,
-                style: const TextStyle(
-                  color: _accent,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                style: _tabular(
+                  DashType.title.copyWith(color: paused ? DashColors.textSecondary : DashColors.download),
                 ),
               ),
             ],
@@ -931,15 +990,17 @@ class _CollapsedDone extends StatelessWidget {
         excludeSemantics: true,
         child: Row(
           children: [
-            const CheckPop(size: 16, circleColor: _green, checkColor: Colors.white),
+            const CheckPop(size: 16, circleColor: DashColors.charging, checkColor: Colors.white),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-              ),
+              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: DashType.title),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Done',
+              maxLines: 1,
+              softWrap: false,
+              style: DashType.body.copyWith(color: DashColors.charging, fontWeight: FontWeight.w600),
             ),
           ],
         ),
