@@ -18,7 +18,13 @@ final class WeatherChannel: NSObject, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
   private var pollTimer: Timer?
   private var urlSessionTask: URLSessionDataTask?
-  private var hasStartedListening = false
+  private var hasRegisteredLocationListener = false
+  private var retryTimer: Timer?
+
+  /// How soon to try again when a fetch fails (offline at launch, a dropped
+  /// connection) — without this a single failure left the weather blank until
+  /// the next hourly poll.
+  private static let retryInterval: TimeInterval = 60
 
   /// The city name for wherever the weather fetch's own coordinates came
   /// from — held here so a poll-timer-triggered refetch (no fresh
@@ -55,13 +61,22 @@ final class WeatherChannel: NSObject, FlutterStreamHandler {
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     eventSink = events
     LocationProvider.shared.start()
-    guard !hasStartedListening else { return nil }
-    hasStartedListening = true
 
-    LocationProvider.shared.addListener { [weak self] coordinate, placeName in
-      self?.latestPlaceName = placeName
-      self?.fetchWeather(latitude: coordinate.latitude, longitude: coordinate.longitude)
+    // Dart can listen again after a cancel (a hot restart, or the stream being
+    // re-subscribed), so the poll timer is rebuilt on every listen and the
+    // current reading is sent straight away; only the location listener —
+    // which has no way to be removed — is registered once.
+    if !hasRegisteredLocationListener {
+      hasRegisteredLocationListener = true
+      LocationProvider.shared.addListener { [weak self] coordinate, placeName in
+        self?.latestPlaceName = placeName
+        self?.fetchWeather(latitude: coordinate.latitude, longitude: coordinate.longitude)
+      }
+    } else if let coordinate = LocationProvider.shared.latestCoordinate {
+      latestPlaceName = LocationProvider.shared.latestPlaceName
+      fetchWeather(latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
+    pollTimer?.invalidate()
     let timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
       guard let coordinate = LocationProvider.shared.latestCoordinate else { return }
       self?.latestPlaceName = LocationProvider.shared.latestPlaceName
@@ -75,10 +90,22 @@ final class WeatherChannel: NSObject, FlutterStreamHandler {
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     pollTimer?.invalidate()
     pollTimer = nil
+    retryTimer?.invalidate()
+    retryTimer = nil
     urlSessionTask?.cancel()
     urlSessionTask = nil
     eventSink = nil
     return nil
+  }
+
+  private func scheduleRetry(latitude: Double, longitude: Double) {
+    guard eventSink != nil, retryTimer == nil else { return }
+    let timer = Timer.scheduledTimer(withTimeInterval: Self.retryInterval, repeats: false) { [weak self] _ in
+      self?.retryTimer = nil
+      self?.fetchWeather(latitude: latitude, longitude: longitude)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    retryTimer = timer
   }
 
   private func fetchWeather(latitude: Double, longitude: Double) {
@@ -102,7 +129,14 @@ final class WeatherChannel: NSObject, FlutterStreamHandler {
     guard let url = components.url else { return }
 
     let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
-      guard let self, error == nil, let data else { return }
+      guard let self else { return }
+      guard error == nil, let data else {
+        // A cancelled request is just a newer fetch replacing this one.
+        if (error as NSError?)?.code != NSURLErrorCancelled {
+          DispatchQueue.main.async { self.scheduleRetry(latitude: latitude, longitude: longitude) }
+        }
+        return
+      }
       guard
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
         let current = json["current"] as? [String: Any],
@@ -126,9 +160,14 @@ final class WeatherChannel: NSObject, FlutterStreamHandler {
         let uvIndex = (current["uv_index"] as? NSNumber)?.doubleValue,
         let windSpeed = (current["wind_speed_10m"] as? NSNumber)?.doubleValue,
         let windDirection = (current["wind_direction_10m"] as? NSNumber)?.doubleValue
-      else { return }
+      else {
+        DispatchQueue.main.async { self.scheduleRetry(latitude: latitude, longitude: longitude) }
+        return
+      }
 
       DispatchQueue.main.async {
+        self.retryTimer?.invalidate()
+        self.retryTimer = nil
         self.eventSink?([
           "temperatureCelsius": temperature,
           "apparentTemperatureCelsius": apparentTemperature,

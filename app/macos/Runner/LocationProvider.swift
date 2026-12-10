@@ -113,6 +113,13 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
     // Same silent-failure convention as every other provider here — a
     // denied/unavailable fix just means listeners don't hear from this
-    // tick, not a crash. The next scheduled poll tries again on its own.
+    // tick, not a crash. The next scheduled poll tries again on its own —
+    // but with no fix at all yet, waiting out a whole 30-minute poll would
+    // leave weather and alerts blank, so retry once in half a minute.
+    guard latestCoordinate == nil else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+      guard let self, self.latestCoordinate == nil else { return }
+      self.locationManager.requestLocation()
+    }
   }
 }
