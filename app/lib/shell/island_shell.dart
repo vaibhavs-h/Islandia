@@ -8,6 +8,9 @@ import '../engine/activity.dart';
 import '../engine/activity_stack.dart';
 import '../providers/audio_route_provider.dart';
 import '../providers/battery_provider.dart';
+import '../providers/call_pill_controller.dart';
+import '../providers/call_provider.dart';
+import '../providers/call_simulator.dart';
 import '../providers/bluetooth_battery_activity.dart';
 import '../providers/bluetooth_battery_provider.dart';
 import '../providers/bluetooth_classic_provider.dart';
@@ -162,6 +165,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     stack: _stack,
     vsync: this,
   );
+
+  /// Calls and meetings from any app or browser tab: the one tier above every
+  /// other, ringing timers included (see ActivityPriority.call).
+  late final CallPillController _calls = CallPillController(stack: _stack);
+  StreamSubscription<CallEvent>? _callSubscription;
 
   /// Everything the resting dashboard shows. Each provider updates its own
   /// part and re-registers the one 'dashboard' activity (same id, so it
@@ -325,6 +333,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   _SwapKind _swapKind = _SwapKind.plain;
   int _topIdGeneration = 0;
 
+  static const ActivitySurface _ringingSurface = ActivitySurface(background: ringingBackground, edge: ringingBorder);
+
+  /// The last non-black surface, so the edge keeps its colour while it fades out.
+  ActivitySurface _lastSurface = _ringingSurface;
+
   /// Starts true to match _dotsCompactTransition's own starting value (0,
   /// i.e. "home") — the battery fallback really is what's showing before
   /// anything else has ever registered, so there's nothing to animate on
@@ -361,6 +374,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _microphoneIndicator.dispose();
     _cameraIndicator.dispose();
     _screenCaptureIndicator.dispose();
+    _calls.dispose();
+    _callSubscription?.cancel();
+    CallSimulator.stop();
     _autoCollapseTimer?.cancel();
     _nowPlayingVisibility.dispose();
     _batterySubscription?.cancel();
@@ -436,6 +452,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         ),
       );
     });
+
+    _callSubscription = CallProvider.updates.listen(_calls.handle);
+    // Debug builds only: `curl 'localhost:48877/?state=incoming&name=Aarav Mehta&app=FaceTime'`
+    // plays any call state without a real call (see call_simulator.dart).
+    CallSimulator.start(_calls.handle, setView: _simulateView);
 
     _microphoneActivitySubscription = MicrophoneActivityProvider.updates.listen(_microphoneIndicator.handle);
     _cameraActivitySubscription = CameraActivityProvider.updates.listen(_cameraIndicator.handle);
@@ -796,13 +817,15 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       final id? when id.startsWith('timer:') && soonest != null => ClockTierWinner.timer,
       _ => null,
     };
-    final winner = focusedWinner ?? (_timerHeldByPause && soonest != null
-        ? ClockTierWinner.timer
-        : resolveClockTierWinner(
-            hasStopwatch: stopwatchOpen,
-            timerRemaining: soonest?.remaining,
-            nowPlayingVisible: musicOpen,
-          ));
+    final winner =
+        focusedWinner ??
+        (_timerHeldByPause && soonest != null
+            ? ClockTierWinner.timer
+            : resolveClockTierWinner(
+                hasStopwatch: stopwatchOpen,
+                timerRemaining: soonest?.remaining,
+                nowPlayingVisible: musicOpen,
+              ));
 
     switch (winner) {
       case ClockTierWinner.stopwatch:
@@ -1191,6 +1214,15 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _restartAlertClock(acknowledge: true);
   }
 
+  /// Debug builds only: lets the call simulator open or close the island.
+  void _simulateView(bool expanded) {
+    if (expanded) {
+      if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) _expand();
+    } else if (_state == LifecycleState.expanded || _state == LifecycleState.interactive) {
+      _collapse();
+    }
+  }
+
   Timer? _hoverHoldTimer;
 
   /// Bumped when the view changes under a brief alert; see [_AlertNudge].
@@ -1241,7 +1273,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _autoCollapseTimer?.cancel();
     _autoCollapseTimer = Timer(_autoCollapseDelay, () {
       if (_state != LifecycleState.expanded) return;
-      if (_isHovering) {
+      // An incoming call keeps its buttons for as long as it rings.
+      if (_isHovering || (_stack.top?.holdsExpanded ?? false)) {
         _startAutoCollapseTimer();
         return;
       }
@@ -1280,7 +1313,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   }
 
   /// [automatic] is the island folding away on its own after idling: unlike the
-  /// user collapsing it, that does not start a brief pill's seconds over.
+  /// user collapsing it, that does not start a brief pill's seconds over (an
+  /// expanded call pill would otherwise last twice as long).
   void _collapse({bool automatic = false}) {
     _autoCollapseTimer?.cancel();
     IslandWindowChannel.setInteractive(false);
@@ -1659,6 +1693,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         _dotsCompactTransition.forward();
       }
     }
+    // The pill's own fill and edge: a ringing timer/alarm is red, a missed call
+    // the same; everything else is plain black.
+    final surface = top?.surface ?? (top?.priority == ActivityPriority.ringingEvent ? _ringingSurface : null);
+    if (surface != null) _lastSurface = surface;
     final canExpandOnTap = _state == LifecycleState.collapsed || _state == LifecycleState.hover;
     final targetSize = _targetContentSize;
     if (targetSize != _collapsedSize) _lastExpandedContentSize = targetSize;
@@ -1702,7 +1740,12 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                             // independent of the resize.
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
-                            color: top?.priority == ActivityPriority.ringingEvent ? ringingBackground : Colors.black,
+                            color:
+                                (_state == LifecycleState.expanded || _state == LifecycleState.interactive
+                                    ? surface?.expandedBackground
+                                    : null) ??
+                                surface?.background ??
+                                Colors.black,
                             alignment: Alignment.topCenter,
                             child: top == null
                                 ? const SizedBox.shrink()
@@ -1717,7 +1760,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                         },
                       ),
                       // Time-left / held hairline in the bottom edge.
-                      if (top != null && top.priority != ActivityPriority.ringingEvent)
+                      if (top != null && top.priority != ActivityPriority.ringingEvent && top.holdCue)
                         Positioned.fill(
                           child: HoldCue(
                             deadline: _topDeadline(top),
@@ -1731,22 +1774,22 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                 : null,
                           ),
                         ),
-                      // A ringing timer/alarm gets a thin red edge — the
-                      // collapsed pill's is brighter, like a glow.
+                      // A ringing timer/alarm (or a missed call) gets a thin red
+                      // edge — the collapsed pill's is brighter, like a glow.
                       Positioned.fill(
                         child: IgnorePointer(
                           child: AnimatedOpacity(
-                            opacity: top?.priority == ActivityPriority.ringingEvent ? 1.0 : 0.0,
+                            opacity: surface != null ? 1.0 : 0.0,
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(radius),
                                 border: Border.all(
-                                  color: ringingBorder.withValues(
+                                  color: (surface ?? _lastSurface).edge.withValues(
                                     alpha: _state == LifecycleState.expanded || _state == LifecycleState.interactive
-                                        ? 0.28
-                                        : 0.6,
+                                        ? (surface ?? _lastSurface).edgeExpanded
+                                        : (surface ?? _lastSurface).edgeCollapsed,
                                   ),
                                   width: 1.5,
                                 ),

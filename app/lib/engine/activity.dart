@@ -9,6 +9,11 @@ import 'package:flutter/widgets.dart';
 /// by exactly this — `p1` read as "first/top priority" but the intended
 /// meaning was "lowest tier"; plain names avoid that trap entirely.)
 ///
+/// - `call`: a phone/video call or meeting, from any app or browser tab —
+///   above everything else, a ringing timer or alarm included. An incoming
+///   call holds the surface until the ring ends; every other call state
+///   (calling out, waiting to be admitted, joined) holds it for a short window
+///   and then hands back. See providers/call_pill_controller.dart.
 /// - `ringingEvent`: a ringing alarm OR a completed/ringing timer — both
 ///   share the same real behavior (no auto-dismiss, blocks taps, resolved
 ///   only by the actual external event ending), so they share this one
@@ -41,7 +46,7 @@ import 'package:flutter/widgets.dart';
 ///   system entirely; see island_shell.dart's own `_privacyDots()`).
 /// - `dashboard`: the normal resting state — Weather, Battery, Wi-Fi,
 ///   Bluetooth. Shows whenever nothing higher is currently relevant.
-enum ActivityPriority { ringingEvent, shelfActive, alert, clock, shelf, dashboard }
+enum ActivityPriority { call, ringingEvent, shelfActive, alert, clock, shelf, dashboard }
 
 /// The five states every activity's collapsed/expanded content is built for.
 /// `collapsing` exists so a hover that resolves mid-expand can reverse
@@ -64,7 +69,24 @@ class Activity {
     this.isTransient = false,
     this.autoDismissAfter,
     this.expandable = true,
+    this.surface,
+    this.holdCue = true,
+    this.holdsExpanded = false,
   });
+
+  /// Paints the pill itself (fill and edge) while this activity is on top.
+  /// Null keeps the default: black, or the red ringing look for the
+  /// `ringingEvent` tier.
+  final ActivitySurface? surface;
+
+  /// Whether the quiet bottom hairline counts down this activity's last
+  /// seconds. Off for a pill that is only a beat long.
+  final bool holdCue;
+
+  /// While this is on top and the island is expanded, the island's own
+  /// auto-collapse never fires: an incoming call keeps its buttons until the
+  /// ring ends.
+  final bool holdsExpanded;
 
   final String id;
   final ActivityPriority priority;
@@ -88,4 +110,27 @@ class Activity {
   /// pauses with what is left) and finishes when it is next on top. The
   /// ActivityStack owns the timer — an activity never dismisses itself.
   final Duration? autoDismissAfter;
+}
+
+/// The pill's own fill and edge for an activity that is not plain black — the
+/// near-black red of a missed call, say. [edgeCollapsed] and [edgeExpanded] are
+/// the edge's opacities in each view (the collapsed pill's reads brighter).
+class ActivitySurface {
+  const ActivitySurface({
+    required this.background,
+    required this.edge,
+    this.edgeCollapsed = 0.6,
+    this.edgeExpanded = 0.28,
+    this.expandedBackground,
+  });
+
+  /// The fill of the expanded pill when it differs from [background] (a
+  /// missed call tints the collapsed pill but leaves the expanded one black,
+  /// its card carrying the colour instead).
+  final Color? expandedBackground;
+
+  final Color background;
+  final Color edge;
+  final double edgeCollapsed;
+  final double edgeExpanded;
 }

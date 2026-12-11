@@ -68,6 +68,30 @@ void main() {
       expect(stack.top!.id, 'shelf');
     });
 
+    test('a call covers everything, a ringing timer, a busy shelf and an alert included', () {
+      final stack = ActivityStack()
+        ..register(_activity('dashboard', ActivityPriority.dashboard))
+        ..register(_activity('timer-ringing', ActivityPriority.ringingEvent))
+        ..register(_activity('shelf', ActivityPriority.shelfActive))
+        ..register(_activity('wifi', ActivityPriority.alert))
+        ..register(_activity('call', ActivityPriority.call));
+
+      expect(stack.top!.id, 'call');
+      expect(stack.entries.map((e) => e.id), ['call', 'timer-ringing', 'shelf', 'wifi', 'dashboard']);
+
+      // When the call ends, the ringing timer is what is on top again.
+      stack.remove('call');
+      expect(stack.top!.id, 'timer-ringing');
+    });
+
+    test('a ringing timer arriving later does not take the surface from a call', () {
+      final stack = ActivityStack()
+        ..register(_activity('call', ActivityPriority.call))
+        ..register(_activity('timer-ringing', ActivityPriority.ringingEvent));
+
+      expect(stack.top!.id, 'call');
+    });
+
     group('a timed pill only spends its time while it is on top', () {
       Activity timed(String id, ActivityPriority p, int seconds) =>
           _activity(id, p, autoDismissAfter: Duration(seconds: seconds));
@@ -76,7 +100,7 @@ void main() {
         fakeAsync((async) {
           final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
             ..register(_activity('dashboard', ActivityPriority.dashboard))
-            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('call', ActivityPriority.call, 5))
             ..register(timed('wifi', ActivityPriority.alert, 3));
 
           expect(stack.top!.id, 'call');
@@ -96,7 +120,7 @@ void main() {
             ..register(timed('wifi', ActivityPriority.alert, 3));
 
           async.elapse(const Duration(seconds: 1));
-          stack.register(timed('call', ActivityPriority.ringingEvent, 5));
+          stack.register(timed('call', ActivityPriority.call, 5));
           expect(stack.top!.id, 'call');
           expect(stack.remainingOf('wifi'), const Duration(seconds: 2));
 
@@ -115,7 +139,7 @@ void main() {
             ..register(_activity('dashboard', ActivityPriority.dashboard))
             ..register(timed('music', ActivityPriority.clock, 4))
             ..register(timed('wifi', ActivityPriority.alert, 3))
-            ..register(timed('call', ActivityPriority.ringingEvent, 5));
+            ..register(timed('call', ActivityPriority.call, 5));
 
           expect(stack.entries.map((e) => e.id), ['call', 'wifi', 'music', 'dashboard']);
           async.elapse(const Duration(seconds: 5, milliseconds: 10));
@@ -130,7 +154,7 @@ void main() {
       test('registering the same id again starts its time over, even while it waits', () {
         fakeAsync((async) {
           final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
-            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('call', ActivityPriority.call, 5))
             ..register(timed('wifi', ActivityPriority.alert, 3));
 
           async.elapse(const Duration(seconds: 2));
@@ -143,7 +167,7 @@ void main() {
       test('removing one that is waiting cancels it for good', () {
         fakeAsync((async) {
           final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
-            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('call', ActivityPriority.call, 5))
             ..register(timed('wifi', ActivityPriority.alert, 3));
 
           stack.remove('wifi');
