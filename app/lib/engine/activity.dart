@@ -76,13 +76,16 @@ class Activity {
   /// another activity is expanded the island steps back to its normal size.
   final bool expandable;
 
-  /// Emits once and resolves itself — never queues behind a priority
-  /// activity waiting for the surface (§03). A transient activity is
-  /// expected to also set [autoDismissAfter]; the flag alone doesn't expire it.
+  /// Emits once and resolves itself. A transient activity is expected to also
+  /// set [autoDismissAfter]; the flag alone doesn't expire it. If something more
+  /// important is showing when it arrives it waits its turn and still gets its
+  /// whole time (see ActivityStack.register).
   final bool isTransient;
 
-  /// §03's `timeout` field: ages the activity out of the stack automatically
-  /// this long after it's (re-)registered, no user action needed. The
+  /// §03's `timeout` field: how long the activity gets on the surface before it
+  /// ages out of the stack automatically, no user action needed. The time only
+  /// runs while it is on top: covered by something more important, it waits (or
+  /// pauses with what is left) and finishes when it is next on top. The
   /// ActivityStack owns the timer — an activity never dismisses itself.
   final Duration? autoDismissAfter;
 }

@@ -1054,22 +1054,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   void _dismissDone(DownloadDoneTask task) => _removeDone(task.key);
 
   /// When the alert on top (if it is one) will age out; see [HoldCue].
-  Activity? _deadlineFor;
   DateTime? _alertDeadline;
 
+  /// The stack runs a brief pill's timer only while it is on top (registering it
+  /// again, as the view changing does, starts it over); the countdown cue reads
+  /// the same deadline so the two can never disagree.
   void _trackAlertDeadline() {
     final top = _stack.top;
-    if (top != null && top.autoDismissAfter != null) {
-      // Re-registering builds a new Activity, which also restarts the stack's
-      // own timer — so a new object means a fresh deadline.
-      if (!identical(top, _deadlineFor)) {
-        _deadlineFor = top;
-        _alertDeadline = DateTime.now().add(top.autoDismissAfter!);
-      }
-    } else {
-      _deadlineFor = null;
-      _alertDeadline = null;
-    }
+    _alertDeadline = top == null ? null : _stack.deadlineOf(top.id);
   }
 
   /// When whatever is on top hands back to what is underneath, if it is on a
@@ -1253,7 +1245,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         _startAutoCollapseTimer();
         return;
       }
-      _collapse();
+      _collapse(automatic: true);
     });
   }
 
@@ -1287,7 +1279,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _startAutoCollapseTimer();
   }
 
-  void _collapse() {
+  /// [automatic] is the island folding away on its own after idling: unlike the
+  /// user collapsing it, that does not start a brief pill's seconds over.
+  void _collapse({bool automatic = false}) {
     _autoCollapseTimer?.cancel();
     IslandWindowChannel.setInteractive(false);
     _focusNode.unfocus();
@@ -1304,7 +1298,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _releasePausedTimers();
     if (hadFocus) _refreshStandalone();
     _extendStandalone();
-    _restartAlertClock(acknowledge: true);
+    if (!automatic) _restartAlertClock(acknowledge: true);
     setState(() => _state = LifecycleState.collapsing);
     _applyFrame(animated: true, collapsing: true).then((_) {
       if (mounted) setState(() => _state = LifecycleState.collapsed);

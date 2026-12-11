@@ -68,6 +68,103 @@ void main() {
       expect(stack.top!.id, 'shelf');
     });
 
+    group('a timed pill only spends its time while it is on top', () {
+      Activity timed(String id, ActivityPriority p, int seconds) =>
+          _activity(id, p, autoDismissAfter: Duration(seconds: seconds));
+
+      test('one that arrives under a higher pill waits, then gets its whole time', () {
+        fakeAsync((async) {
+          final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
+            ..register(_activity('dashboard', ActivityPriority.dashboard))
+            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('wifi', ActivityPriority.alert, 3));
+
+          expect(stack.top!.id, 'call');
+          async.elapse(const Duration(seconds: 5, milliseconds: 10));
+          expect(stack.top!.id, 'wifi', reason: 'the alert was queued behind the call, not lost');
+          async.elapse(const Duration(seconds: 2));
+          expect(stack.top!.id, 'wifi', reason: 'it still has its full three seconds');
+          async.elapse(const Duration(seconds: 1, milliseconds: 10));
+          expect(stack.top!.id, 'dashboard');
+        });
+      });
+
+      test('one that is interrupted picks up with whatever was left', () {
+        fakeAsync((async) {
+          final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
+            ..register(_activity('dashboard', ActivityPriority.dashboard))
+            ..register(timed('wifi', ActivityPriority.alert, 3));
+
+          async.elapse(const Duration(seconds: 1));
+          stack.register(timed('call', ActivityPriority.ringingEvent, 5));
+          expect(stack.top!.id, 'call');
+          expect(stack.remainingOf('wifi'), const Duration(seconds: 2));
+
+          async.elapse(const Duration(seconds: 5, milliseconds: 10));
+          expect(stack.top!.id, 'wifi');
+          async.elapse(const Duration(seconds: 1, milliseconds: 900));
+          expect(stack.top!.id, 'wifi', reason: 'two seconds, not three');
+          async.elapse(const Duration(milliseconds: 150));
+          expect(stack.top!.id, 'dashboard');
+        });
+      });
+
+      test('three at once come out in priority order, each with its own time', () {
+        fakeAsync((async) {
+          final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
+            ..register(_activity('dashboard', ActivityPriority.dashboard))
+            ..register(timed('music', ActivityPriority.clock, 4))
+            ..register(timed('wifi', ActivityPriority.alert, 3))
+            ..register(timed('call', ActivityPriority.ringingEvent, 5));
+
+          expect(stack.entries.map((e) => e.id), ['call', 'wifi', 'music', 'dashboard']);
+          async.elapse(const Duration(seconds: 5, milliseconds: 10));
+          expect(stack.top!.id, 'wifi');
+          async.elapse(const Duration(seconds: 3, milliseconds: 10));
+          expect(stack.top!.id, 'music');
+          async.elapse(const Duration(seconds: 4, milliseconds: 10));
+          expect(stack.top!.id, 'dashboard');
+        });
+      });
+
+      test('registering the same id again starts its time over, even while it waits', () {
+        fakeAsync((async) {
+          final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
+            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('wifi', ActivityPriority.alert, 3));
+
+          async.elapse(const Duration(seconds: 2));
+          stack.register(timed('wifi', ActivityPriority.alert, 3));
+          expect(stack.remainingOf('wifi'), const Duration(seconds: 3));
+          expect(stack.deadlineOf('wifi'), isNull, reason: 'paused: no deadline while covered');
+        });
+      });
+
+      test('removing one that is waiting cancels it for good', () {
+        fakeAsync((async) {
+          final stack = ActivityStack(now: async.getClock(DateTime(2026)).now)
+            ..register(timed('call', ActivityPriority.ringingEvent, 5))
+            ..register(timed('wifi', ActivityPriority.alert, 3));
+
+          stack.remove('wifi');
+          async.elapse(const Duration(seconds: 6));
+          expect(stack.top, isNull);
+        });
+      });
+
+      test('deadlineOf is the moment the pill on top will age out', () {
+        fakeAsync((async) {
+          final start = DateTime(2026, 12, 12, 9);
+          final clock = async.getClock(start);
+          final stack = ActivityStack(now: clock.now)..register(timed('wifi', ActivityPriority.alert, 3));
+          expect(stack.deadlineOf('wifi'), start.add(const Duration(seconds: 3)));
+          async.elapse(const Duration(seconds: 1));
+          expect(stack.remainingOf('wifi'), const Duration(seconds: 2));
+          expect(stack.deadlineOf('call'), isNull);
+        });
+      });
+    });
+
     test('a lower-priority activity does not preempt the current top', () {
       final stack = ActivityStack()
         ..register(_activity('call', ActivityPriority.ringingEvent))
@@ -149,12 +246,16 @@ void main() {
     test('re-registering the same id restarts its auto-dismiss clock instead of stacking a second timer', () {
       fakeAsync((async) {
         final stack = ActivityStack();
-        stack.register(_activity('timer-complete', ActivityPriority.alert, autoDismissAfter: const Duration(seconds: 5)));
+        stack.register(
+          _activity('timer-complete', ActivityPriority.alert, autoDismissAfter: const Duration(seconds: 5)),
+        );
 
         async.elapse(const Duration(seconds: 4));
         // A fresh push (e.g. an updated value) resets the countdown rather
         // than letting the original timer fire out from under the new value.
-        stack.register(_activity('timer-complete', ActivityPriority.alert, autoDismissAfter: const Duration(seconds: 5)));
+        stack.register(
+          _activity('timer-complete', ActivityPriority.alert, autoDismissAfter: const Duration(seconds: 5)),
+        );
 
         async.elapse(const Duration(seconds: 4));
         expect(stack.top!.id, 'timer-complete', reason: 'clock restarted, so only 4s has elapsed since the refresh');
