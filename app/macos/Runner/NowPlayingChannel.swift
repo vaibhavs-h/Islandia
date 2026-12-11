@@ -1,5 +1,7 @@
 import ApplicationServices
 import Cocoa
+import CoreAudio
+import Darwin
 import FlutterMacOS
 
 /// Real Now Playing (§04/§05, alpha) via MediaRemote — a private, undocumented
@@ -177,12 +179,15 @@ final class NowPlayingChannel: NSObject, FlutterStreamHandler {
   private static let NX_KEYTYPE_FAST: Int32 = 19
   private static let NX_KEYTYPE_REWIND: Int32 = 20
 
+  private let audioOutputChannel = AudioOutputChannel()
+
   func register(on controller: FlutterViewController) {
     let eventChannel = FlutterEventChannel(
       name: "islandia/now-playing/updates",
       binaryMessenger: controller.engine.binaryMessenger
     )
     eventChannel.setStreamHandler(self)
+    audioOutputChannel.register(on: controller)
 
     let controlChannel = FlutterMethodChannel(
       name: "islandia/now-playing/control",
@@ -198,6 +203,23 @@ final class NowPlayingChannel: NSObject, FlutterStreamHandler {
         }
         self?.adapter.sendCommand(commandId)
         result(nil)
+
+      case "sendTo":
+        // A command for a specific player — the one brought back from behind
+        // the system's current one (see NowPlayingArbiter.dart). MediaRemote's
+        // `send` can only reach the system's current player, which here is the
+        // wrong app, so this talks to the player itself (Spotify and Music
+        // are scriptable). Any other app is left alone rather than driving the
+        // wrong one.
+        guard
+          let args = call.arguments as? [String: Any],
+          let bundle = args["bundle"] as? String,
+          let command = args["command"] as? Int
+        else {
+          result(FlutterError(code: "bad_args", message: "Expected a bundle and a command id", details: nil))
+          return
+        }
+        result(ScriptedPlayer.send(bundle: bundle, command: command))
 
       case "activateSourceApp":
         guard let bundleIdentifier = call.arguments as? String else {
@@ -338,5 +360,144 @@ final class NowPlayingChannel: NSObject, FlutterStreamHandler {
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     adapter.stop()
     return nil
+  }
+}
+
+/// Play / pause / skip for the players that script cleanly. Used for a player
+/// that is playing behind the system's current one, which MediaRemote's own
+/// `send` cannot reach. The first use asks the user to allow Islandia to control
+/// the app (macOS Automation), explained by NSAppleEventsUsageDescription.
+enum ScriptedPlayer {
+  private static let verbs: [Int: String] = [
+    0: "play",
+    1: "pause",
+    2: "playpause",
+    4: "next track",
+    5: "previous track",
+  ]
+  private static let scriptableApps: Set<String> = ["com.spotify.client", "com.apple.Music"]
+
+  /// True when the command was delivered. Never launches an app that isn't
+  /// already running.
+  static func send(bundle: String, command: Int) -> Bool {
+    guard
+      scriptableApps.contains(bundle),
+      let verb = verbs[command],
+      !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+    else { return false }
+    let source = """
+      with timeout of 2 seconds
+        tell application id "\(bundle)" to \(verb)
+      end timeout
+      """
+    var error: NSDictionary?
+    NSAppleScript(source: source)?.executeAndReturnError(&error)
+    return error == nil
+  }
+}
+
+// MARK: - Which apps are making sound
+
+/// Which apps have audio output running right now, from CoreAudio's per-process
+/// objects (macOS 14.2+). Reads state only: no audio is captured and no
+/// permission is needed. Browser helpers ("Google Chrome Helper") are reported
+/// as the browser, so a playing tab reads as its browser.
+enum AudioOutputProbe {
+  /// Top-level bundle identifiers of apps with output running; nil when the
+  /// system cannot say (before macOS 14.2).
+  static func outputtingApps() -> Set<String>? {
+    guard #available(macOS 14.2, *) else { return nil }
+    var apps = Set<String>()
+    for object in processObjects() {
+      guard
+        readUInt32(object, kAudioProcessPropertyIsRunningOutput) == 1,
+        let pid = readUInt32(object, kAudioProcessPropertyPID),
+        let path = executablePath(pid: pid_t(bitPattern: pid)),
+        let appPath = outermostAppPath(in: path),
+        let identifier = Bundle(path: appPath)?.bundleIdentifier
+      else { continue }
+      apps.insert(identifier)
+    }
+    return apps
+  }
+
+  /// "/Applications/Google Chrome.app/Contents/Frameworks/…/Google Chrome
+  /// Helper.app/Contents/MacOS/Google Chrome Helper" → "/Applications/Google
+  /// Chrome.app": the first `.app` on the way down is the app the user knows.
+  static func outermostAppPath(in executablePath: String) -> String? {
+    var parts: [Substring] = []
+    for part in executablePath.split(separator: "/", omittingEmptySubsequences: true) {
+      parts.append(part)
+      if part.hasSuffix(".app") { return "/" + parts.joined(separator: "/") }
+    }
+    return nil
+  }
+
+  @available(macOS 14.2, *)
+  private static func processObjects() -> [AudioObjectID] {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyProcessObjectList,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+    return objects
+  }
+
+  private static func readUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: selector,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    var value: UInt32 = 0
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+    return value
+  }
+
+  private static func executablePath(pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    guard length > 0 else { return nil }
+    return String(cString: buffer)
+  }
+}
+
+/// Streams [AudioOutputProbe] to Dart, once every two seconds, and only while
+/// Dart is listening — Dart listens only while it has a second player to
+/// check on, so this costs nothing the rest of the time.
+final class AudioOutputChannel: NSObject, FlutterStreamHandler {
+  private var sink: FlutterEventSink?
+  private var timer: Timer?
+
+  func register(on controller: FlutterViewController) {
+    let channel = FlutterEventChannel(
+      name: "islandia/audio-output/updates",
+      binaryMessenger: controller.engine.binaryMessenger
+    )
+    channel.setStreamHandler(self)
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    sink = events
+    emit()
+    timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.emit() }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    timer?.invalidate()
+    timer = nil
+    sink = nil
+    return nil
+  }
+
+  private func emit() {
+    sink?(Array(AudioOutputProbe.outputtingApps() ?? []).sorted())
   }
 }

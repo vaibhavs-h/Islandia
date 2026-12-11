@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'now_playing_arbiter.dart';
+
 /// A normalized snapshot of whatever's playing system-wide (§04) — Spotify,
 /// Apple Music, a browser tab, all become this one shape. Sourced from
 /// MediaRemote via the vendored `mediaremote-adapter` helper; see
@@ -63,10 +65,27 @@ class NowPlayingProvider {
   static const int commandNextTrack = 4;
   static const int commandPreviousTrack = 5;
 
-  /// Null means "nothing playing anywhere" — §04's mandatory fields
-  /// (bundleIdentifier, playing, title) being absent is a real, common state
-  /// (nobody has anything open), not an error to surface.
-  static Stream<NowPlayingSnapshot?> get updates {
+  static const EventChannel _audioChannel = EventChannel('islandia/audio-output/updates');
+
+  /// The apps that are putting out audio right now (their top-level bundle
+  /// identifiers). Native only polls while something is listening.
+  static Stream<Set<String>> get _audioOutput {
+    return _audioChannel.receiveBroadcastStream().map((event) => {for (final id in (event as List)) id as String});
+  }
+
+  static final NowPlayingArbiter _arbiter = NowPlayingArbiter(source: _systemUpdates, audio: () => _audioOutput);
+
+  /// What the pill should show. Null means "nothing playing anywhere" — §04's
+  /// mandatory fields (bundleIdentifier, playing, title) being absent is a
+  /// real, common state (nobody has anything open), not an error to surface.
+  ///
+  /// macOS reports only one current player; when a second app takes that over
+  /// and then stops, a player still going behind it is brought back. See
+  /// [NowPlayingArbiter].
+  static Stream<NowPlayingSnapshot?> get updates => _arbiter.stream;
+
+  /// The system's own current player, straight from MediaRemote.
+  static Stream<NowPlayingSnapshot?> get _systemUpdates {
     return _channel.receiveBroadcastStream().map((event) {
       final map = (event as Map).cast<String, Object?>();
       // For media playing natively (Spotify, Music), `bundleIdentifier` is
@@ -107,7 +126,15 @@ class NowPlayingProvider {
     }
   }
 
+  /// Plays, pauses or skips. If the pill is showing a player that was brought
+  /// back from behind the system's current one, the command goes to that app
+  /// itself (native supports Spotify and Music); otherwise to the system's
+  /// current player.
   static Future<void> send(int commandId) {
+    final target = _arbiter.controlTarget;
+    if (target != null) {
+      return _controlChannel.invokeMethod('sendTo', {'bundle': target, 'command': commandId});
+    }
     return _controlChannel.invokeMethod('send', commandId);
   }
 
