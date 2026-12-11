@@ -21,6 +21,12 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		CA11000000000000000000A1 /* CallCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B1 /* CallCatalog.swift */; };
+		CA11000000000000000000A2 /* CallSessionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B2 /* CallSessionTracker.swift */; };
+		CA11000000000000000000A3 /* CallSystemWatchers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B3 /* CallSystemWatchers.swift */; };
+		CA11000000000000000000A4 /* CallActivityAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B4 /* CallActivityAdapter.swift */; };
+		CA11000000000000000000A5 /* CallActivityChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B5 /* CallActivityChannel.swift */; };
+		CA11000000000000000000A6 /* CallDetectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B6 /* CallDetectionTests.swift */; };
 		164EB1FE0267015B69D6C4DF /* WiFiConnectionChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7294696FD1599CBF804062AF /* WiFiConnectionChannel.swift */; };
 		430F60123D694C53A06260E9 /* WeatherChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24FDAC6F560045F7AD84F65E /* WeatherChannel.swift */; };
 		27356FF0AD01401AB8488274 /* LocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9521F222800487D8A3A650E /* LocationProvider.swift */; };
@@ -85,6 +91,12 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		CA11000000000000000000B1 /* CallCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCatalog.swift; sourceTree = "<group>"; };
+		CA11000000000000000000B2 /* CallSessionTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSessionTracker.swift; sourceTree = "<group>"; };
+		CA11000000000000000000B3 /* CallSystemWatchers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSystemWatchers.swift; sourceTree = "<group>"; };
+		CA11000000000000000000B4 /* CallActivityAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallActivityAdapter.swift; sourceTree = "<group>"; };
+		CA11000000000000000000B5 /* CallActivityChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallActivityChannel.swift; sourceTree = "<group>"; };
+		CA11000000000000000000B6 /* CallDetectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallDetectionTests.swift; sourceTree = "<group>"; };
 		1D31CDEE132EB2C66F0409B5 /* ClockPreferencesReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClockPreferencesReader.swift; sourceTree = "<group>"; };
 		22E8F40AB4546ACDA202B8AD /* ClockAlarmRingingWatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClockAlarmRingingWatcher.swift; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -153,6 +165,7 @@
 			isa = PBXGroup;
 			children = (
 				331C80D7294CF71000263BE5 /* RunnerTests.swift */,
+				CA11000000000000000000B6 /* CallDetectionTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -244,6 +257,11 @@
 				5792DD0D2A7F83C4E1362303 /* ClockTimerController.swift */,
 				A1B2C3D4E5F60718293A4B5D /* RingingNotificationController.swift */,
 				B1B2C3D4E5F60718293A4B6D /* ShelfCopier.swift */,
+				CA11000000000000000000B1 /* CallCatalog.swift */,
+				CA11000000000000000000B2 /* CallSessionTracker.swift */,
+				CA11000000000000000000B3 /* CallSystemWatchers.swift */,
+				CA11000000000000000000B4 /* CallActivityAdapter.swift */,
+				CA11000000000000000000B5 /* CallActivityChannel.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -435,6 +453,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */,
+				CA11000000000000000000A6 /* CallDetectionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -469,6 +488,11 @@
 				C89DBDAD20E5D5CCAB14DA75 /* ClockTimerController.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* RingingNotificationController.swift in Sources */,
 				B1B2C3D4E5F60718293A4B6C /* ShelfCopier.swift in Sources */,
+				CA11000000000000000000A1 /* CallCatalog.swift in Sources */,
+				CA11000000000000000000A2 /* CallSessionTracker.swift in Sources */,
+				CA11000000000000000000A3 /* CallSystemWatchers.swift in Sources */,
+				CA11000000000000000000A4 /* CallActivityAdapter.swift in Sources */,
+				CA11000000000000000000A5 /* CallActivityChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

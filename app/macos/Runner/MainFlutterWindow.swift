@@ -33,6 +33,7 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   private let calamityAlertChannel = CalamityAlertChannel()
   private let shelfChannel = ShelfChannel()
   private let downloadProgressChannel = DownloadProgressChannel()
+  private let callActivityChannel = CallActivityChannel()
 
   override func awakeFromNib() {
     flutterViewController = FlutterViewController()
@@ -62,6 +63,7 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
     calamityAlertChannel.register(on: flutterViewController)
     shelfChannel.register(on: flutterViewController)
     downloadProgressChannel.register(on: flutterViewController)
+    callActivityChannel.register(on: flutterViewController)
 
     configureAsIslandPanel()
 
