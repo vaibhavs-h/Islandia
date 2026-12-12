@@ -86,6 +86,10 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     let itemCount: Int?
     /// Only for `.text`.
     let wordCount: Int?
+    /// The 64pt Finder icon as PNG, made once when the item lands — it used to
+    /// be rebuilt on the main thread for every update, and the conversion alone
+    /// took over a second for an image file. Nil for text.
+    let thumbnailPng: Data?
   }
 
   /// `~/Library/Caches/<bundle id>/Shelf/` — Caches, not Application
@@ -147,11 +151,11 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
   // 1-line forwarding methods)
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    acceptedOperation(for: sender)
+    return acceptedOperation(for: sender)
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    acceptedOperation(for: sender)
+    return acceptedOperation(for: sender)
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -214,7 +218,9 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     let isDirectory = (try? sourceURL.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
     let destinationURL = Self.storageDirectory.appendingPathComponent(sourceURL.lastPathComponent)
 
-    clearStorageDirectory()
+    // The old item's files go on the background queue below, not here: removing
+    // them blocked the main thread (and so the drop) for a third of a second.
+    isDisplayedAsEmptyAfterDragOut = false
 
     let isSameVolume = sameVolume(sourceURL, Self.storageDirectory)
     let name = sourceURL.lastPathComponent
@@ -232,7 +238,17 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     // nothing here has to touch the raw clonefile() syscall directly.
     // Off the main thread either way, since even the "instant" case is a
     // real syscall and the cross-volume case can be genuinely slow.
+    // A same-volume drop is usually instant, so it shows nothing; but a big
+    // folder (or one still being read from iCloud) can take a long while, and the
+    // pill sitting there unchanged reads as nothing having happened. If it is not
+    // done after a moment, show the copying state, as a cross-volume drop does.
+    let slowNotice = DispatchWorkItem { [weak self] in self?.emit(copyingDisplayName: name) }
+    if isSameVolume {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: slowNotice)
+    }
+
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      Self.removeStorageContents()
       do {
         if isSameVolume {
           try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
@@ -253,11 +269,13 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
         // changed between drag-start and copy-finish still reports what's
         // really sitting in Shelf right now, not a stale pre-copy guess.
         let size = ShelfCopier.recursiveSize(of: destinationURL, isDirectory: isDirectory)
+        let thumbnail = Self.thumbnailPNG(for: destinationURL)
         let kind = (try? destinationURL.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
         let itemCount = isDirectory
           ? (try? FileManager.default.contentsOfDirectory(at: destinationURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.count
           : nil
         DispatchQueue.main.async {
+          slowNotice.cancel()
           self?.heldItem = HeldItem(
             kind: isDirectory ? .folder : .file,
             fileURL: destinationURL,
@@ -266,7 +284,8 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
             sizeBytes: size,
             kindDescription: kind,
             itemCount: itemCount,
-            wordCount: nil
+            wordCount: nil,
+            thumbnailPng: thumbnail
           )
           self?.emit()
         }
@@ -275,6 +294,7 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
         // a failed copy just means the Shelf stays (or goes back to)
         // empty, not a crash.
         DispatchQueue.main.async {
+          slowNotice.cancel()
           self?.heldItem = nil
           self?.emit()
         }
@@ -293,7 +313,8 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
       sizeBytes: nil,
       kindDescription: nil,
       itemCount: nil,
-      wordCount: words
+      wordCount: words,
+      thumbnailPng: nil
     )
     emit()
   }
@@ -318,10 +339,34 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     // genuinely does change what's held, regardless of which of those
     // paths triggered it.
     isDisplayedAsEmptyAfterDragOut = false
-    guard let contents = try? FileManager.default.contentsOfDirectory(at: Self.storageDirectory, includingPropertiesForKeys: nil) else { return }
+    Self.removeStorageContents()
+  }
+
+  private static func removeStorageContents() {
+    guard let contents = try? FileManager.default.contentsOfDirectory(at: storageDirectory, includingPropertiesForKeys: nil) else { return }
     for url in contents {
       try? FileManager.default.removeItem(at: url)
     }
+  }
+
+  /// The item's Finder icon at 64pt (128px), drawn straight into a small bitmap.
+  /// Converting the NSImage itself to TIFF first, as this used to, encodes every
+  /// size the icon has — over a second for an image file.
+  private static func thumbnailPNG(for url: URL) -> Data? {
+    let icon = NSWorkspace.shared.icon(forFile: url.path)
+    let pixels = 128
+    guard
+      let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    else { return nil }
+    rep.size = NSSize(width: 64, height: 64)
+    guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    icon.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64), from: .zero, operation: .copy, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])
   }
 
   /// Compares `st_dev` (via `.systemNumber`) for the two paths — confirmed
@@ -571,12 +616,8 @@ extension ShelfChannel {
     if let itemCount = heldItem.itemCount { payload["itemCount"] = itemCount }
     if let wordCount = heldItem.wordCount { payload["wordCount"] = wordCount }
 
-    if let fileURL = heldItem.fileURL {
-      let icon = NSWorkspace.shared.icon(forFile: fileURL.path)
-      icon.size = NSSize(width: 64, height: 64)
-      if let thumbnailData = pngData(from: icon) {
-        payload["thumbnailPng"] = FlutterStandardTypedData(bytes: thumbnailData)
-      }
+    if let thumbnailData = heldItem.thumbnailPng {
+      payload["thumbnailPng"] = FlutterStandardTypedData(bytes: thumbnailData)
     }
 
     eventSink?(payload)
@@ -591,14 +632,5 @@ extension ShelfChannel {
     if let copiedBytes { payload["copiedBytes"] = copiedBytes }
     if let totalBytes { payload["totalBytes"] = totalBytes }
     eventSink?(payload)
-  }
-
-  private func pngData(from image: NSImage) -> Data? {
-    guard
-      let tiffData = image.tiffRepresentation,
-      let bitmap = NSBitmapImageRep(data: tiffData),
-      let png = bitmap.representation(using: .png, properties: [:])
-    else { return nil }
-    return png
   }
 }

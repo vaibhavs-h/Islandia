@@ -189,6 +189,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   LifecycleState _state = LifecycleState.collapsed;
   Timer? _autoCollapseTimer;
   bool _isHovering = false;
+
+  /// True from the moment a file lands on the Shelf until the pointer leaves
+  /// the pill: the pointer is still sitting where it dropped, and that is not
+  /// a hover. Only the next fresh hover opens the Shelf. It also expires on its
+  /// own, in case the pointer's leaving was never reported.
+  bool _shelfHoverGuard = false;
+  Timer? _shelfHoverGuardTimer;
+
+  /// The name of the item the Shelf last showed, so a new drop can be told
+  /// from an update to the same item (copy progress, a drag-out starting).
+  String? _shelfItemName;
   StreamSubscription<BatterySnapshot>? _batterySubscription;
   StreamSubscription<NowPlayingSnapshot?>? _nowPlayingSubscription;
   StreamSubscription<AudioRouteSnapshot?>? _audioRouteSubscription;
@@ -391,6 +402,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _wifiConnectionSubscription?.cancel();
     _weatherSubscription?.cancel();
     _calamityAlertSubscription?.cancel();
+    _shelfHoverGuardTimer?.cancel();
     _shelfSubscription?.cancel();
     _downloadSubscription?.cancel();
     for (final t in _doneTimers.values) {
@@ -543,6 +555,12 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // with nothing worth animating) has nothing to wait on, so it still
     // removes immediately, same as before.
     _shelfSubscription = ShelfProvider.updates.listen((snapshot) {
+      if (snapshot.isEmpty) {
+        _shelfItemName = null;
+      } else if (!snapshot.isDragging && !snapshot.pendingDelete && snapshot.displayName != _shelfItemName) {
+        _shelfItemName = snapshot.displayName;
+        _guardShelfHover();
+      }
       if (snapshot.isEmpty && snapshot.emptyReason == null) {
         _finishShelfExit();
       } else {
@@ -1116,6 +1134,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // alert covering it just ended) opens it, as hovering would have.
     if (_stack.top?.id == 'shelf' &&
         _isHovering &&
+        !_shelfHoverGuard &&
         (_state == LifecycleState.collapsed || _state == LifecycleState.hover)) {
       _expand();
     }
@@ -1155,7 +1174,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _isHovering = true;
     _holdForPointer();
     if (_stack.top?.id == 'shelf') {
-      if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) {
+      if (!_shelfHoverGuard && (_state == LifecycleState.collapsed || _state == LifecycleState.hover)) {
         _expand();
       }
       return;
@@ -1165,7 +1184,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     }
   }
 
+  /// A file has just landed: the pointer is already on the pill, so this
+  /// arrival must not open the Shelf. See [_shelfHoverGuard].
+  void _guardShelfHover() {
+    _shelfHoverGuard = true;
+    _shelfHoverGuardTimer?.cancel();
+    _shelfHoverGuardTimer = Timer(const Duration(seconds: 10), () => _shelfHoverGuard = false);
+  }
+
   void _handleHoverExit() {
+    _shelfHoverGuard = false;
+    _shelfHoverGuardTimer?.cancel();
     _isHovering = false;
     _hoverHoldTimer?.cancel();
     _hoverHoldTimer = null;

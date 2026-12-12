@@ -38,6 +38,10 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   override func awakeFromNib() {
     flutterViewController = FlutterViewController()
     flutterViewController.backgroundColor = .clear
+    // This window is never key unless Dart asks for it (see canBecomeKey), and
+    // Flutter's default only sends hover to a key window — so without this the
+    // Shelf's open-on-hover, and every hover cue, would never arrive.
+    flutterViewController.mouseTrackingMode = .always
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
