@@ -34,8 +34,19 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   private let shelfChannel = ShelfChannel()
   private let downloadProgressChannel = DownloadProgressChannel()
   private let callActivityChannel = CallActivityChannel()
+  private let lockCardChannel = LockCardChannel()
+
+  /// Held for the life of the app. Islandia is a background agent with no frontmost window, so
+  /// macOS treats it as idle and "naps" it: timers that should fire in a fraction of a second
+  /// (the lock-screen card's arrival, animations, hover delays) were measured running 30 to 110
+  /// seconds late. This keeps the app out of App Nap without stopping the Mac from sleeping.
+  private static var napActivity: NSObjectProtocol?
 
   override func awakeFromNib() {
+    if Self.napActivity == nil {
+      Self.napActivity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Islandia keeps its pill and lock-screen card responsive")
+    }
     flutterViewController = FlutterViewController()
     flutterViewController.backgroundColor = .clear
     // This window is never key unless Dart asks for it (see canBecomeKey), and
@@ -68,10 +79,29 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
     shelfChannel.register(on: flutterViewController)
     downloadProgressChannel.register(on: flutterViewController)
     callActivityChannel.register(on: flutterViewController)
+    lockCardChannel.register(on: flutterViewController)
 
     configureAsIslandPanel()
+    attachToIslandSpace()
+    LockScreenCard.shared.start()
 
     super.awakeFromNib()
+  }
+
+  /// Moves the window into its own always-on-top Space so it stays put while
+  /// the user swipes between desktops (see IslandSpace). The window only has
+  /// a window-server number once it is on screen, so this retries briefly.
+  private func attachToIslandSpace(attempt: Int = 0) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+      guard let self else { return }
+      if IslandSpace.shared.attach(self) {
+        NSLog("IslandSpace: attached window \(self.windowNumber)")
+      } else if attempt < 12 {
+        self.attachToIslandSpace(attempt: attempt + 1)
+      } else {
+        NSLog("IslandSpace: could not attach; window stays in its normal space")
+      }
+    }
   }
 
   private func configureAsIslandPanel() {

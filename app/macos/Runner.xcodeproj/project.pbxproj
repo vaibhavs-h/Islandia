@@ -21,6 +21,10 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		CA14000000000000000000A1 /* LockCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA14000000000000000000B1 /* LockCardView.swift */; };
+		CA15000000000000000000A1 /* LockCardChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA15000000000000000000B1 /* LockCardChannel.swift */; };
+		CA13000000000000000000A1 /* LockScreenCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA13000000000000000000B1 /* LockScreenCard.swift */; };
+		CA12000000000000000000A1 /* IslandSpace.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA12000000000000000000B1 /* IslandSpace.swift */; };
 		CA11000000000000000000A1 /* CallCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B1 /* CallCatalog.swift */; };
 		CA11000000000000000000A2 /* CallSessionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B2 /* CallSessionTracker.swift */; };
 		CA11000000000000000000A3 /* CallSystemWatchers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B3 /* CallSystemWatchers.swift */; };
@@ -91,6 +95,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		CA14000000000000000000B1 /* LockCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockCardView.swift; sourceTree = "<group>"; };
+		CA15000000000000000000B1 /* LockCardChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockCardChannel.swift; sourceTree = "<group>"; };
+		CA13000000000000000000B1 /* LockScreenCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenCard.swift; sourceTree = "<group>"; };
+		CA12000000000000000000B1 /* IslandSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandSpace.swift; sourceTree = "<group>"; };
 		CA11000000000000000000B1 /* CallCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCatalog.swift; sourceTree = "<group>"; };
 		CA11000000000000000000B2 /* CallSessionTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSessionTracker.swift; sourceTree = "<group>"; };
 		CA11000000000000000000B3 /* CallSystemWatchers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSystemWatchers.swift; sourceTree = "<group>"; };
@@ -257,6 +265,10 @@
 				5792DD0D2A7F83C4E1362303 /* ClockTimerController.swift */,
 				A1B2C3D4E5F60718293A4B5D /* RingingNotificationController.swift */,
 				B1B2C3D4E5F60718293A4B6D /* ShelfCopier.swift */,
+				CA14000000000000000000B1 /* LockCardView.swift */,
+				CA15000000000000000000B1 /* LockCardChannel.swift */,
+				CA13000000000000000000B1 /* LockScreenCard.swift */,
+				CA12000000000000000000B1 /* IslandSpace.swift */,
 				CA11000000000000000000B1 /* CallCatalog.swift */,
 				CA11000000000000000000B2 /* CallSessionTracker.swift */,
 				CA11000000000000000000B3 /* CallSystemWatchers.swift */,
@@ -488,6 +500,10 @@
 				C89DBDAD20E5D5CCAB14DA75 /* ClockTimerController.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* RingingNotificationController.swift in Sources */,
 				B1B2C3D4E5F60718293A4B6C /* ShelfCopier.swift in Sources */,
+				CA14000000000000000000A1 /* LockCardView.swift in Sources */,
+				CA15000000000000000000A1 /* LockCardChannel.swift in Sources */,
+				CA13000000000000000000A1 /* LockScreenCard.swift in Sources */,
+				CA12000000000000000000A1 /* IslandSpace.swift in Sources */,
 				CA11000000000000000000A1 /* CallCatalog.swift in Sources */,
 				CA11000000000000000000A2 /* CallSessionTracker.swift in Sources */,
 				CA11000000000000000000A3 /* CallSystemWatchers.swift in Sources */,

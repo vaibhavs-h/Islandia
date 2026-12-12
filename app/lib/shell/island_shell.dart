@@ -29,6 +29,7 @@ import '../providers/ringing_card.dart';
 import '../providers/microphone_activity_activity.dart';
 import '../providers/microphone_activity_provider.dart';
 import '../providers/now_playing_activity.dart';
+import '../providers/lock_card_bridge.dart';
 import '../providers/now_playing_provider.dart';
 import '../providers/now_playing_visibility_gate.dart';
 import '../providers/screen_capture_activity.dart';
@@ -202,6 +203,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   String? _shelfItemName;
   StreamSubscription<BatterySnapshot>? _batterySubscription;
   StreamSubscription<NowPlayingSnapshot?>? _nowPlayingSubscription;
+
+  /// Feeds the lock-screen card the same Now Playing and output readings as the pill.
+  final LockCardBridge _lockCard = LockCardBridge();
   StreamSubscription<AudioRouteSnapshot?>? _audioRouteSubscription;
   StreamSubscription<List<BluetoothDeviceBattery>>? _bluetoothBatterySubscription;
 
@@ -392,6 +396,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _nowPlayingVisibility.dispose();
     _batterySubscription?.cancel();
     _nowPlayingSubscription?.cancel();
+    _lockCard.dispose();
     _audioRouteSubscription?.cancel();
     _bluetoothBatterySubscription?.cancel();
     _bluetoothClassicSubscription?.cancel();
@@ -423,8 +428,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // trading the top slot by whichever last became relevant is the
     // intended behavior (§03), not a bug to defend against like the old
     // fake-demo-vs-Battery race was.
+    _lockCard.start();
     _nowPlayingSubscription = NowPlayingProvider.updates.listen((snapshot) {
       _lastNowPlaying = snapshot;
+      _lockCard.nowPlaying(snapshot);
       _refreshDashboardTasks();
     });
     // A second, independent provider (CoreAudio) — only relevant to
@@ -432,6 +439,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // Now Playing itself is registered.
     _audioRouteSubscription = AudioRouteProvider.updates.listen((route) {
       _lastAudioRoute = route;
+      _lockCard.audioRoute(route);
       _refreshDashboardTasks();
     });
 
