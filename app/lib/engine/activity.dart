@@ -72,6 +72,7 @@ class Activity {
     this.surface,
     this.holdCue = true,
     this.holdsExpanded = false,
+    this.holdCueStyle = HoldCueStyle.standard,
   });
 
   /// Paints the pill itself (fill and edge) while this activity is on top.
@@ -87,6 +88,9 @@ class Activity {
   /// auto-collapse never fires: an incoming call keeps its buttons until the
   /// ring ends.
   final bool holdsExpanded;
+
+  /// How the countdown hairline looks and moves for this activity (see [HoldCueStyle]).
+  final HoldCueStyle holdCueStyle;
 
   final String id;
   final ActivityPriority priority;
@@ -133,4 +137,91 @@ class ActivitySurface {
   final Color edge;
   final double edgeCollapsed;
   final double edgeExpanded;
+}
+
+/// The countdown hairline's look and movement. [standard] is the app-wide default; an activity can
+/// ask for its own (the call pills use [call], the approved motion spec's numbers).
+@immutable
+class HoldCueStyle {
+  const HoldCueStyle({
+    this.widthExpanded = 52,
+    this.widthCompact = 32,
+    this.restingOpacity = 0.20,
+    this.fadeIn = const Duration(milliseconds: 200),
+    this.tail = const Duration(milliseconds: 250),
+    this.heldFactor = 1,
+    this.heldExtra = 8,
+    this.heldOpacity = 0.40,
+    this.holdIn,
+    this.exitFade,
+    this.reduceDash = 24,
+    this.reduceOpacity = 0.18,
+    this.reduceHeldOpacity,
+    this.span,
+  });
+
+  /// The line's length at rest in the expanded and the collapsed pill.
+  final double widthExpanded;
+  final double widthCompact;
+
+  /// Brightness while it counts down, how long it takes to fade in, and how long its last stretch
+  /// takes to fade out.
+  final double restingOpacity;
+  final Duration fadeIn;
+  final Duration tail;
+
+  /// While the pointer holds the pill the line is `base × heldFactor + heldExtra` long and
+  /// [heldOpacity] bright. [holdIn] springs it there; [exitFade] fades it out when the pointer
+  /// leaves (null: instantly).
+  final double heldFactor;
+  final double heldExtra;
+  final double heldOpacity;
+  final Duration? holdIn;
+  final Duration? exitFade;
+
+  /// Reduce Motion: no shrinking bar, a still dash of [reduceDash] at [reduceOpacity], and
+  /// [reduceHeldOpacity] while held (null: the normal held line).
+  final double reduceDash;
+  final double reduceOpacity;
+  final double? reduceHeldOpacity;
+
+  /// How long before the deadline it shows (null: two seconds).
+  final Duration? span;
+
+  static const HoldCueStyle standard = HoldCueStyle();
+
+  /// The call pills' (motion spec #03): a 60 / 40 pt line, 22% bright, fading in over 180 ms and
+  /// out over its last 200; held, it springs to 112% length and 45% in 190 ms; released, it fades
+  /// in 160 ms. Reduce Motion: a still 24 pt dash (38% while held).
+  static const HoldCueStyle call = HoldCueStyle(
+    widthExpanded: 60,
+    widthCompact: 40,
+    restingOpacity: 0.22,
+    fadeIn: Duration(milliseconds: 180),
+    tail: Duration(milliseconds: 200),
+    heldFactor: 1.12,
+    heldExtra: 0,
+    heldOpacity: 0.45,
+    holdIn: Duration(milliseconds: 190),
+    exitFade: Duration(milliseconds: 160),
+    reduceOpacity: 0.18,
+    reduceHeldOpacity: 0.38,
+  );
+
+  HoldCueStyle withSpan(Duration? value) => HoldCueStyle(
+    widthExpanded: widthExpanded,
+    widthCompact: widthCompact,
+    restingOpacity: restingOpacity,
+    fadeIn: fadeIn,
+    tail: tail,
+    heldFactor: heldFactor,
+    heldExtra: heldExtra,
+    heldOpacity: heldOpacity,
+    holdIn: holdIn,
+    exitFade: exitFade,
+    reduceDash: reduceDash,
+    reduceOpacity: reduceOpacity,
+    reduceHeldOpacity: reduceHeldOpacity,
+    span: value,
+  );
 }

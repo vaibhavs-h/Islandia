@@ -1806,9 +1806,12 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                 _state == LifecycleState.collapsed ||
                                 _state == LifecycleState.hover ||
                                 _state == LifecycleState.collapsing,
-                            span: top.autoDismissAfter != null && top.autoDismissAfter! <= const Duration(seconds: 3)
-                                ? top.autoDismissAfter
-                                : null,
+                            style: top.holdCueStyle,
+                            span:
+                                top.holdCueStyle.span ??
+                                (top.autoDismissAfter != null && top.autoDismissAfter! <= const Duration(seconds: 3)
+                                    ? top.autoDismissAfter
+                                    : null),
                           ),
                         ),
                       // A ringing timer/alarm (or a missed call) gets a thin red
