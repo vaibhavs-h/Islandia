@@ -12,3 +12,7 @@ PRODUCT_BUNDLE_IDENTIFIER = com.islandia.islandia
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.islandia. All rights reserved.
+
+// Optional, git-ignored: a local code-signing identity, so macOS keeps the permissions it was
+// granted across rebuilds (see README, "Keeping permissions between builds").
+#include? "Local.xcconfig"

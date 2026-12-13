@@ -75,3 +75,6 @@ app/*.iws
 app/.atom/
 app/.swiftpm/
 app/migrate_working_dir/
+
+# local code-signing identity (see README)
+app/macos/Runner/Configs/Local.xcconfig
