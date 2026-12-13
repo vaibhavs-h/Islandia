@@ -1,22 +1,20 @@
 import Cocoa
 import FlutterMacOS
 
-/// Calls and meetings from any app or browser tab (§04, Phase 6).
+/// Calls and meetings from any app or browser tab: a call that is going on, and its end.
 ///
 /// `islandia/call-activity/updates` (EventChannel) streams one map per change of a
 /// call's state; `islandia/call-activity/control` (MethodChannel) takes `perform`
-/// {id, action} for the buttons on the pill. The Dart side is
-/// lib/providers/call_provider.dart (`CallEvent.fromMap`, `CallControl.perform`).
+/// {id, action} for the Open button. The Dart side is lib/providers/call_provider.dart
+/// (`CallEvent.fromMap`, `CallControl.perform`).
 ///
-/// Event map: `id` (stable for the whole call), `state` (incoming, outgoing,
-/// waiting, connected, inCall, ended, missed, declined), `appId`, `appName` (the
-/// service for a web call, e.g. "Google Meet"), `title?`, `video`, `connectedAtMs?`,
-/// `icon?` (PNG), `actions` (a subset of open/accept/decline/leave: only what really
-/// works for that call's source). See CallActivityAdapter.swift for what feeds it
+/// Event map: `id` (stable for the whole call), `state` (inCall or ended), `appId`, `appName`
+/// (the service for a web call, e.g. "Google Meet"), `title?`, `video`, `connectedAtMs?`,
+/// `icon?` (PNG), `actions` (always ["open"]). See CallActivityAdapter.swift for what feeds it
 /// and CallSessionTracker.swift for the state transitions.
 ///
-/// A repeated `state` for the same `id` is an UPDATE to that call (a title that
-/// arrived late, the camera turning on), not a new arrival.
+/// A repeated `state` for the same `id` is an UPDATE to that call (a title that arrived late,
+/// the camera turning on), not a new arrival.
 final class CallActivityChannel: NSObject, FlutterStreamHandler {
   private let adapter: CallActivityAdapter
   private var eventSink: FlutterEventSink?

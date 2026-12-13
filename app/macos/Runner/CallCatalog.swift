@@ -1,11 +1,9 @@
 import Foundation
 
-// Phase 6 call detection, the PURE half: which apps and services count as a call
-// app, how a window title or a notification banner is read, and what each phrase
-// means. Nothing here touches CoreAudio, Accessibility or Flutter, so all of it is
-// unit-tested (RunnerTests/CallDetectionTests.swift). The plumbing that feeds it
-// lives in CallActivityChannel.swift; the session state machine is in
-// CallSessionTracker.swift.
+// Call detection, the PURE half: which apps and services count as a call app, and how a
+// window or tab title is read. Nothing here touches CoreAudio, Accessibility or Flutter, so
+// all of it is unit-tested (RunnerTests/CallDetectionTests.swift). The plumbing that feeds it
+// lives in CallActivityChannel.swift; the session state machine is in CallSessionTracker.swift.
 
 // MARK: - Apps
 
@@ -29,6 +27,10 @@ struct CallApp: Equatable {
   /// Messaging apps record voice notes with the mic alone; a real call also has
   /// audio coming back, so for these both input and output must be running.
   let requiresOutput: Bool
+  /// Whether the window's title names the call. A meeting app's does (the meeting's topic); a
+  /// chat app's names the text channel or conversation that happens to be open, which says
+  /// nothing about the call, so the pill shows only the app.
+  let titleNamesTheCall: Bool
 
   init(
     bundleId: String,
@@ -36,7 +38,8 @@ struct CallApp: Equatable {
     kind: CallAppKind = .native,
     aliases: [String]? = nil,
     startSustain: TimeInterval = 1.5,
-    requiresOutput: Bool = false
+    requiresOutput: Bool = false,
+    titleNamesTheCall: Bool = true
   ) {
     self.bundleId = bundleId
     self.name = name
@@ -44,6 +47,7 @@ struct CallApp: Equatable {
     self.aliases = (aliases ?? [name]).map { $0.lowercased() }
     self.startSustain = startSustain
     self.requiresOutput = requiresOutput
+    self.titleNamesTheCall = titleNamesTheCall
   }
 }
 
@@ -56,8 +60,8 @@ enum CallAppCatalog {
     CallApp(bundleId: "us.zoom.xos", name: "Zoom", aliases: ["zoom.us", "Zoom"]),
     CallApp(bundleId: "com.microsoft.teams2", name: "Microsoft Teams", aliases: ["Microsoft Teams", "Teams"]),
     CallApp(bundleId: "com.microsoft.teams", name: "Microsoft Teams", aliases: ["Microsoft Teams", "Teams"]),
-    CallApp(bundleId: "com.hnc.Discord", name: "Discord", aliases: ["Discord"]),
-    CallApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack", aliases: ["Slack"], startSustain: 3.0, requiresOutput: true),
+    CallApp(bundleId: "com.hnc.Discord", name: "Discord", aliases: ["Discord"], titleNamesTheCall: false),
+    CallApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack", aliases: ["Slack"], startSustain: 3.0, requiresOutput: true, titleNamesTheCall: false),
     CallApp(bundleId: "net.whatsapp.WhatsApp", name: "WhatsApp", aliases: ["WhatsApp"], startSustain: 4.0, requiresOutput: true),
     CallApp(bundleId: "ru.keepcoder.Telegram", name: "Telegram", aliases: ["Telegram"], startSustain: 4.0, requiresOutput: true),
     CallApp(bundleId: "com.tdesktop.Telegram", name: "Telegram", aliases: ["Telegram"], startSustain: 4.0, requiresOutput: true),
@@ -125,31 +129,6 @@ enum CallAppCatalog {
     if path.hasSuffix(".app") { return path }
     return nil
   }
-
-  /// A banner or window text names an app in whatever words it likes.
-  static func app(mentionedIn texts: [String]) -> CallApp? {
-    for text in texts {
-      let lower = text.lowercased()
-      for app in apps where app.kind == .native {
-        for alias in app.aliases where containsWord(lower, alias) { return app }
-      }
-    }
-    return nil
-  }
-
-  static func containsWord(_ haystack: String, _ needle: String) -> Bool {
-    guard !needle.isEmpty else { return false }
-    var searchRange = haystack.startIndex..<haystack.endIndex
-    while let found = haystack.range(of: needle, range: searchRange) {
-      let before = found.lowerBound == haystack.startIndex ? nil : haystack[haystack.index(before: found.lowerBound)]
-      let after = found.upperBound == haystack.endIndex ? nil : haystack[found.upperBound]
-      let boundaryBefore = before.map { !$0.isLetter && !$0.isNumber } ?? true
-      let boundaryAfter = after.map { !$0.isLetter && !$0.isNumber } ?? true
-      if boundaryBefore && boundaryAfter { return true }
-      searchRange = found.upperBound..<haystack.endIndex
-    }
-    return false
-  }
 }
 
 // MARK: - Services (what a browser tab or PWA is)
@@ -158,6 +137,10 @@ struct CallService: Equatable {
   let name: String
   let startSustain: TimeInterval
   let requiresOutput: Bool
+  /// A service whose page is simply open all the time (a chat app's web page), so a tab
+  /// with its name says nothing about a call. One that only looks like a call while one is
+  /// happening (a meeting's own page) wins over it when both are open.
+  var persistent = false
 }
 
 enum CallServiceMatcher {
@@ -172,7 +155,8 @@ enum CallServiceMatcher {
   private static let rules: [Rule] = [
     Rule(
       service: CallService(name: "Google Meet", startSustain: 1.5, requiresOutput: false),
-      contains: ["meet.google.com", "google meet"],
+      // Not "google meet": that is the home page's title, and a finished call lands there.
+      contains: ["meet.google.com"],
       prefixes: ["meet –", "meet -", "meet —", "meet |"]
     ),
     Rule(
@@ -181,27 +165,27 @@ enum CallServiceMatcher {
       prefixes: []
     ),
     Rule(
-      service: CallService(name: "Microsoft Teams", startSustain: 1.5, requiresOutput: false),
+      service: CallService(name: "Microsoft Teams", startSustain: 1.5, requiresOutput: false, persistent: true),
       contains: ["| microsoft teams", "- microsoft teams", "teams.microsoft.com", "teams.live.com"],
       prefixes: ["microsoft teams"]
     ),
     Rule(
-      service: CallService(name: "WhatsApp", startSustain: 4.0, requiresOutput: true),
+      service: CallService(name: "WhatsApp", startSustain: 4.0, requiresOutput: true, persistent: true),
       contains: ["whatsapp"],
       prefixes: []
     ),
     Rule(
-      service: CallService(name: "Discord", startSustain: 1.5, requiresOutput: false),
+      service: CallService(name: "Discord", startSustain: 1.5, requiresOutput: false, persistent: true),
       contains: ["discord"],
       prefixes: []
     ),
     Rule(
-      service: CallService(name: "Slack", startSustain: 3.0, requiresOutput: true),
+      service: CallService(name: "Slack", startSustain: 3.0, requiresOutput: true, persistent: true),
       contains: ["huddle", "| slack", "- slack"],
       prefixes: ["slack"]
     ),
     Rule(
-      service: CallService(name: "Telegram", startSustain: 4.0, requiresOutput: true),
+      service: CallService(name: "Telegram", startSustain: 4.0, requiresOutput: true, persistent: true),
       contains: ["telegram"],
       prefixes: []
     ),
@@ -221,17 +205,22 @@ enum CallServiceMatcher {
 
   /// The call service any of these window titles belongs to, with that window's
   /// title. The first title that matches wins, in the order given (the browser's
-  /// own window order), so the front window is checked first.
+  /// own window order), so the front window is checked first. A meeting's own page
+  /// beats a chat app's always-open one, whichever comes first.
   static func service(forTitles titles: [String]) -> (service: CallService, title: String)? {
+    var fallback: (service: CallService, title: String)?
     for title in titles {
       let lower = title.lowercased()
       for rule in rules {
-        if rule.prefixes.contains(where: { lower.hasPrefix($0) }) || rule.contains.contains(where: { lower.contains($0) }) {
-          return (rule.service, title)
+        guard rule.prefixes.contains(where: { lower.hasPrefix($0) }) || rule.contains.contains(where: { lower.contains($0) }) else {
+          continue
         }
+        if !rule.service.persistent { return (rule.service, title) }
+        if fallback == nil { fallback = (rule.service, title) }
+        break
       }
     }
-    return nil
+    return fallback
   }
 }
 
@@ -268,130 +257,5 @@ enum CallTitleCleaner {
       return trimmed
     }
     return nil
-  }
-}
-
-// MARK: - Waiting rooms and outgoing rings (window text)
-
-enum CallWindowPhase: Equatable {
-  case idle
-  /// Locked meeting or waiting room.
-  case waiting
-  /// The user is calling and it is ringing.
-  case outgoing
-}
-
-enum CallPhrases {
-  /// Best effort and the most fragile part of detection: apps word these however
-  /// they like, and localized UIs will not match. A miss only means no pill.
-  private static let waiting: [String] = [
-    "waiting room", "host will let you in", "let you in soon", "asking to join", "asking to be let in",
-    "waiting for the host", "waiting for host", "waiting to be admitted", "waiting for someone to let you in",
-    "someone in the meeting should let you in", "waiting for the organizer", "you're in the lobby", "you are in the lobby",
-  ]
-
-  /// Matched on the whole text (not a substring): "Calling" appears in plenty of UI.
-  private static let outgoing: Set<String> = ["calling", "calling…", "calling...", "ringing", "ringing…", "ringing..."]
-
-  static func phase(forTexts texts: [String]) -> CallWindowPhase {
-    var result: CallWindowPhase = .idle
-    for raw in texts {
-      let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      if waiting.contains(where: { lower.contains($0) }) { return .waiting }
-      if outgoing.contains(lower) { result = .outgoing }
-    }
-    return result
-  }
-}
-
-// MARK: - Incoming call banners
-
-struct IncomingBanner: Equatable {
-  let app: CallApp
-  let caller: String?
-  let isVideo: Bool
-  let canAccept: Bool
-  let canDecline: Bool
-}
-
-enum CallBannerParser {
-  private static let incomingPhrases: [String] = [
-    "incoming call", "incoming video call", "incoming voice call", "incoming audio call", "incoming facetime",
-    "is calling", "calling you", "call from", "wants to facetime", "facetime audio", "facetime video", "is video calling",
-  ]
-  private static let notIncomingPhrases: [String] = [
-    "missed call", "missed facetime", "missed video call", "missed voice call", "call ended", "declined", "voicemail",
-    "you missed",
-  ]
-  private static let acceptNames: [String] = ["accept", "answer"]
-  private static let declineNames: [String] = ["decline", "reject", "hang up"]
-
-  /// "Name:Accept\nTarget:0x0\nSelector:(null)" -> "Accept"; plain names pass through.
-  static func displayName(ofAction name: String) -> String {
-    guard name.hasPrefix("Name:") else { return name }
-    return String(name.dropFirst("Name:".count).prefix { $0 != "\n" })
-  }
-
-  static func isAccept(_ actionName: String) -> Bool {
-    let lower = displayName(ofAction: actionName).lowercased()
-    return acceptNames.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") })
-  }
-
-  static func isDecline(_ actionName: String) -> Bool {
-    let lower = displayName(ofAction: actionName).lowercased()
-    return declineNames.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") })
-  }
-
-  /// Reads one notification banner (every text in it plus its action names). Nil
-  /// unless it is an incoming call from a known call app.
-  static func parse(texts rawTexts: [String], actionNames: [String]) -> IncomingBanner? {
-    var texts: [String] = []
-    for raw in rawTexts {
-      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty, !texts.contains(trimmed) { texts.append(trimmed) }
-    }
-    guard !texts.isEmpty, let app = CallAppCatalog.app(mentionedIn: texts) else { return nil }
-    let joined = texts.joined(separator: "\n").lowercased()
-    if notIncomingPhrases.contains(where: { joined.contains($0) }) { return nil }
-    guard incomingPhrases.contains(where: { joined.contains($0) }) else { return nil }
-
-    let video = joined.contains("video")
-    return IncomingBanner(
-      app: app,
-      caller: caller(in: texts, app: app),
-      isVideo: video,
-      canAccept: actionNames.contains(where: isAccept),
-      canDecline: actionNames.contains(where: isDecline)
-    )
-  }
-
-  private static func caller(in texts: [String], app: CallApp) -> String? {
-    // "Aarav Mehta is calling", "Aarav Mehta is calling you on WhatsApp"
-    for text in texts {
-      if let name = capture(text, #"(?i)^(.+?)\s+(?:is|is video|is voice)\s+calling"#) { return name }
-      if let name = capture(text, #"(?i)^(.+?)\s+wants to FaceTime"#) { return name }
-      if let name = capture(text, #"(?i)call from\s+(.+)$"#) { return name }
-    }
-    // Otherwise the first line that is neither the app's name nor call boilerplate
-    // ("FaceTime" / "Aarav Mehta" / "FaceTime Audio").
-    let boilerplate = incomingPhrases + app.aliases + ["incoming", "facetime audio", "facetime video", "audio", "video"]
-    for text in texts {
-      let lower = text.lowercased()
-      if boilerplate.contains(where: { lower == $0 }) { continue }
-      if incomingPhrases.contains(where: { lower.contains($0) }) { continue }
-      if text.count > 60 { continue }
-      return text
-    }
-    return nil
-  }
-
-  private static func capture(_ text: String, _ pattern: String) -> String? {
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-    let range = NSRange(text.startIndex..., in: text)
-    guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges > 1,
-      let captured = Range(match.range(at: 1), in: text)
-    else { return nil }
-    let name = String(text[captured]).trimmingCharacters(in: .whitespaces)
-    return name.isEmpty ? nil : name
   }
 }

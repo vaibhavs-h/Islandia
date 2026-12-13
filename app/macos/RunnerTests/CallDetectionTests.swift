@@ -6,7 +6,7 @@ import XCTest
   @testable import CallPure
 #endif
 
-// Phase 6 call detection: the pure half (catalog, service/phrase/banner matching,
+// Call detection: the pure half (catalog, service matching,
 // and the session state machine). The CoreAudio / Accessibility plumbing around it
 // cannot run in a unit test; see CallActivityChannel.swift.
 
@@ -28,6 +28,12 @@ final class CallCatalogTests: XCTestCase {
     XCTAssertEqual(CallAppCatalog.resolve(audioBundleId: "com.apple.WebKit.GPU")?.bundleId, "com.apple.Safari")
   }
 
+  func testChatAppsDoNotNameACallAfterTheirOpenChannel() {
+    XCTAssertFalse(CallAppCatalog.app(withBundleId: "com.hnc.Discord")!.titleNamesTheCall)
+    XCTAssertFalse(CallAppCatalog.app(withBundleId: "com.tinyspeck.slackmacgap")!.titleNamesTheCall)
+    XCTAssertTrue(CallAppCatalog.app(withBundleId: "us.zoom.xos")!.titleNamesTheCall)
+  }
+
   func testPwaIsABrowser() {
     let pwa = CallAppCatalog.resolve(audioBundleId: "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan")
     XCTAssertEqual(pwa?.kind, .browser)
@@ -47,12 +53,6 @@ final class CallCatalogTests: XCTestCase {
     XCTAssertNil(CallAppCatalog.outermostAppPath(fromExecutablePath: "/usr/bin/afplay"))
   }
 
-  func testAppNamesInTextMatchOnWholeWords() {
-    XCTAssertEqual(CallAppCatalog.app(mentionedIn: ["zoom.us"])?.bundleId, "us.zoom.xos")
-    XCTAssertEqual(CallAppCatalog.app(mentionedIn: ["Microsoft Teams"])?.name, "Microsoft Teams")
-    XCTAssertNil(CallAppCatalog.app(mentionedIn: ["Zoomable photos"]))
-    XCTAssertNil(CallAppCatalog.app(mentionedIn: ["Weather"]))
-  }
 }
 
 final class CallServiceTests: XCTestCase {
@@ -71,6 +71,20 @@ final class CallServiceTests: XCTestCase {
     let match = CallServiceMatcher.service(forTitles: ["Notes", "Meet – abc - Brave", "WhatsApp"])
     XCTAssertEqual(match?.service.name, "Google Meet")
     XCTAssertEqual(match?.title, "Meet – abc - Brave")
+  }
+
+  func testTheMeetHomePageIsNotACall() {
+    // Where a finished call lands, and a tab that is simply open.
+    XCTAssertNil(CallServiceMatcher.service(forTitles: ["Google Meet"]))
+    XCTAssertEqual(CallServiceMatcher.service(forTitles: ["Meet – uqt-bdrm-oyh"])?.service.name, "Google Meet")
+  }
+
+  func testAMeetingPageBeatsAChatAppsAlwaysOpenOne() {
+    // The WhatsApp tab is open all day; it must not hide the meeting, whichever comes first.
+    for titles in [["(3) WhatsApp", "Meet – abc-defg-hij"], ["Meet – abc-defg-hij", "(3) WhatsApp"]] {
+      XCTAssertEqual(CallServiceMatcher.service(forTitles: titles)?.service.name, "Google Meet")
+    }
+    XCTAssertEqual(CallServiceMatcher.service(forTitles: ["Inbox", "(3) WhatsApp"])?.service.name, "WhatsApp")
   }
 
   func testMessagingServicesNeedLongerSustainAndOutput() {
@@ -96,79 +110,6 @@ final class CallTitleTests: XCTestCase {
   }
 }
 
-final class CallPhraseTests: XCTestCase {
-  func testWaitingRoomPhrases() {
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Please wait, the meeting host will let you in soon."]), .waiting)
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Someone in the meeting should let you in soon"]), .waiting)
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Asking to be let in…"]), .waiting)
-  }
-
-  func testOutgoingNeedsTheWholeText() {
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Ringing…"]), .outgoing)
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Calling..."]), .outgoing)
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Customer calling list"]), .idle)
-  }
-
-  func testOrdinaryTextIsIdle() {
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Mute", "Stop Video", "Share Screen"]), .idle)
-    XCTAssertEqual(CallPhrases.phase(forTexts: []), .idle)
-  }
-
-  func testAskToJoinIsOnlyAButton() {
-    // Before anyone has been asked nothing is waiting yet.
-    XCTAssertEqual(CallPhrases.phase(forTexts: ["Ask to join"]), .idle)
-  }
-}
-
-final class CallBannerTests: XCTestCase {
-  private let accept = "Name:Accept\nTarget:0x0\nSelector:(null)"
-  private let decline = "Name:Decline\nTarget:0x0\nSelector:(null)"
-
-  func testFaceTimeAudioBanner() {
-    let banner = CallBannerParser.parse(texts: ["FaceTime", "Aarav Mehta is calling"], actionNames: [accept, decline])
-    XCTAssertEqual(banner?.app.bundleId, "com.apple.FaceTime")
-    XCTAssertEqual(banner?.caller, "Aarav Mehta")
-    XCTAssertEqual(banner?.isVideo, false)
-    XCTAssertEqual(banner?.canAccept, true)
-    XCTAssertEqual(banner?.canDecline, true)
-  }
-
-  func testFaceTimeBannerWithSubtitle() {
-    // The shape of the fake banner used to exercise the reader by hand.
-    let banner = CallBannerParser.parse(texts: ["FaceTime", "FaceTime Audio", "Aarav Mehta is calling"], actionNames: [])
-    XCTAssertEqual(banner?.caller, "Aarav Mehta")
-    XCTAssertEqual(banner?.canAccept, false)
-    XCTAssertEqual(banner?.canDecline, false)
-  }
-
-  func testCallerFromASeparateLine() {
-    let banner = CallBannerParser.parse(texts: ["WhatsApp", "Priya Kapoor", "Incoming video call"], actionNames: [])
-    XCTAssertEqual(banner?.app.name, "WhatsApp")
-    XCTAssertEqual(banner?.caller, "Priya Kapoor")
-    XCTAssertEqual(banner?.isVideo, true)
-  }
-
-  func testCallFromPhrase() {
-    let banner = CallBannerParser.parse(texts: ["Microsoft Teams", "Incoming call from Rohan Sharma"], actionNames: [])
-    XCTAssertEqual(banner?.caller, "Rohan Sharma")
-  }
-
-  func testMissedCallsAndOtherBannersAreNotIncoming() {
-    XCTAssertNil(CallBannerParser.parse(texts: ["FaceTime", "Missed call from Aarav Mehta"], actionNames: []))
-    XCTAssertNil(CallBannerParser.parse(texts: ["Slack", "Aarav Mehta: are you free?"], actionNames: []))
-    XCTAssertNil(CallBannerParser.parse(texts: ["Weather", "Rain starting in 10 minutes"], actionNames: []))
-    XCTAssertNil(CallBannerParser.parse(texts: [], actionNames: []))
-  }
-
-  func testActionNames() {
-    XCTAssertTrue(CallBannerParser.isAccept(accept))
-    XCTAssertTrue(CallBannerParser.isAccept("Answer"))
-    XCTAssertTrue(CallBannerParser.isDecline(decline))
-    XCTAssertFalse(CallBannerParser.isDecline("Close"))
-    XCTAssertEqual(CallBannerParser.displayName(ofAction: accept), "Accept")
-  }
-}
-
 // MARK: - The session state machine
 
 final class CallSessionTrackerTests: XCTestCase {
@@ -190,21 +131,13 @@ final class CallSessionTrackerTests: XCTestCase {
   private func world(
     audio: [(CallApp, Bool, Bool)] = [],
     windows: [String: CallWorld.WindowInfo] = [:],
-    banners: [IncomingBanner] = [],
     camera: Bool = false
   ) -> CallWorld {
     var w = CallWorld()
     for (app, input, output) in audio { w.audio[app.bundleId] = .init(app: app, input: input, output: output) }
     w.windows = windows
-    w.banners = banners
     w.cameraInUse = camera
     return w
-  }
-
-  private func banner(_ app: CallApp, caller: String? = "Aarav Mehta", video: Bool = false, accept: Bool = true, decline: Bool = true)
-    -> IncomingBanner
-  {
-    IncomingBanner(app: app, caller: caller, isVideo: video, canAccept: accept, canDecline: decline)
   }
 
   // Audio-only calls
@@ -300,7 +233,7 @@ final class CallSessionTrackerTests: XCTestCase {
   }
 
   func testABrowserCallNamesTheService() {
-    let info = CallWorld.WindowInfo(service: meet, title: "abc-defg-hij", phase: .idle)
+    let info = CallWorld.WindowInfo(service: meet, title: "abc-defg-hij")
     _ = tracker.update(world(audio: [(brave, true, true)], windows: [brave.bundleId: info]), now: at(0))
     let started = tracker.update(world(audio: [(brave, true, true)], windows: [brave.bundleId: info]), now: at(2))
     XCTAssertEqual(started.count, 1)
@@ -309,11 +242,11 @@ final class CallSessionTrackerTests: XCTestCase {
   }
 
   func testSwitchingTabsDoesNotEndABrowserCall() {
-    let info = CallWorld.WindowInfo(service: meet, title: "abc-defg-hij", phase: .idle)
+    let info = CallWorld.WindowInfo(service: meet, title: "abc-defg-hij")
     _ = tracker.update(world(audio: [(brave, true, true)], windows: [brave.bundleId: info]), now: at(0))
     _ = tracker.update(world(audio: [(brave, true, true)], windows: [brave.bundleId: info]), now: at(2))
     // The user goes to another tab: the title no longer matches, the mic is still on.
-    let other = CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
+    let other = CallWorld.WindowInfo(service: nil, title: nil)
     for s in stride(from: 3.0, through: 60.0, by: 3.0) {
       XCTAssertTrue(
         tracker.update(world(audio: [(brave, true, true)], windows: [brave.bundleId: other]), now: at(s)).isEmpty
@@ -321,154 +254,94 @@ final class CallSessionTrackerTests: XCTestCase {
     }
   }
 
+  // A browser call ends with the call, not with whatever else the browser is doing.
+
+  private func browserCall(_ service: CallService?, title: String? = "abc-defg-hij", tabsRead: Bool = true) -> [String: CallWorld.WindowInfo] {
+    [brave.bundleId: CallWorld.WindowInfo(service: service, title: title, tabsRead: tabsRead)]
+  }
+
+  private func startMeet() {
+    _ = tracker.update(world(audio: [(brave, true, true)], windows: browserCall(meet)), now: at(0))
+    let started = tracker.update(world(audio: [(brave, true, true)], windows: browserCall(meet)), now: at(2))
+    XCTAssertEqual(started.first?.state, .inCall)
+  }
+
+  func testALeftBrowserCallEndsEvenWhileAnotherTabPlaysSound() {
+    startMeet()
+    // The mic is released, but a music tab keeps the speakers going.
+    var ended: [CallUpdate] = []
+    for s in stride(from: 3.0, through: 12.0, by: 1.0) {
+      ended += tracker.update(world(audio: [(brave, false, true)], windows: browserCall(meet)), now: at(s))
+    }
+    XCTAssertEqual(ended.map(\.state), [.ended])
+  }
+
+  func testALeftBrowserCallEndsAfterThreeSecondsWithoutTheMic() {
+    startMeet()  // last seen with the mic at t=2
+    for s in [3.0, 4.0, 4.9] {
+      XCTAssertTrue(
+        tracker.update(world(audio: [(brave, false, true)], windows: browserCall(meet)), now: at(s)).isEmpty, "still holding at \(s)"
+      )
+    }
+    let ended = tracker.update(world(audio: [(brave, false, true)], windows: browserCall(meet)), now: at(5.1))
+    XCTAssertEqual(ended.map(\.state), [.ended])
+  }
+
+  func testTheTrackerSaysWhichAppsHaveACall() {
+    XCTAssertFalse(tracker.hasSession(forApp: brave.bundleId))
+    startMeet()
+    XCTAssertTrue(tracker.hasSession(forApp: brave.bundleId))
+    XCTAssertFalse(tracker.hasSession(forApp: zoom.bundleId))
+  }
+
+  func testMutingABrowserCallDoesNotEndIt() {
+    startMeet()
+    // Muted: Meet keeps the capture open, so the input stays running; the speakers go quiet.
+    for s in stride(from: 3.0, through: 60.0, by: 3.0) {
+      XCTAssertTrue(tracker.update(world(audio: [(brave, true, false)], windows: browserCall(meet)), now: at(s)).isEmpty)
+    }
+  }
+
+  func testLeavingForAnotherPageEndsABrowserCallWhileTheMicIsStillBusy() {
+    startMeet()
+    // The call page went to the Meet home page; some other tab holds the mic.
+    var ended: [CallUpdate] = []
+    for s in stride(from: 3.0, through: 12.0, by: 1.0) {
+      ended += tracker.update(world(audio: [(brave, true, true)], windows: browserCall(nil, title: nil)), now: at(s))
+    }
+    XCTAssertEqual(ended.map(\.state), [.ended])
+  }
+
+  func testAnotherServicesTabNeitherRenamesNorInheritsALiveCall() {
+    startMeet()
+    let whatsApp = CallService(name: "WhatsApp", startSustain: 4.0, requiresOutput: true, persistent: true)
+    var events: [CallUpdate] = []
+    // The meeting is left and a WhatsApp call begins in the same browser.
+    for s in stride(from: 3.0, through: 30.0, by: 1.0) {
+      events += tracker.update(world(audio: [(brave, true, true)], windows: browserCall(whatsApp, title: nil)), now: at(s))
+    }
+    let meetEvents = events.filter { $0.appName == "Google Meet" }
+    XCTAssertEqual(meetEvents.map(\.state), [.ended], "the meeting just ends, it never turns into the other call")
+    let whatsAppStart = events.first { $0.appName == "WhatsApp" && $0.state == .inCall }
+    XCTAssertNotNil(whatsAppStart)
+    XCTAssertNotEqual(whatsAppStart?.id, meetEvents.first?.id)
+    // Its clock starts when it did, not when the meeting did.
+    XCTAssertGreaterThan(whatsAppStart?.connectedAt ?? .distantPast, at(2))
+  }
+
+  func testAUnreadableTabListNeverEndsACallByItself() {
+    startMeet()
+    // Automation was declined: only front windows are known, and none says Meet.
+    for s in stride(from: 3.0, through: 60.0, by: 3.0) {
+      XCTAssertTrue(
+        tracker.update(world(audio: [(brave, true, true)], windows: browserCall(nil, title: nil, tabsRead: false)), now: at(s)).isEmpty
+      )
+    }
+  }
+
   // Incoming calls
 
-  func testIncomingBannerStartsARingWithItsButtons() {
-    let updates = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    XCTAssertEqual(updates.count, 1)
-    XCTAssertEqual(updates[0].state, .incoming)
-    XCTAssertEqual(updates[0].title, "Aarav Mehta")
-    XCTAssertEqual(updates[0].actions, [.open, .accept, .decline])
-  }
-
-  func testNoButtonsWhenTheBannerHasNone() {
-    let updates = tracker.update(world(banners: [banner(faceTime, accept: false, decline: false)]), now: at(0))
-    XCTAssertEqual(updates[0].actions, [.open])
-  }
-
-  func testAnsweredRingBecomesTheSameCallConnected() {
-    let ring = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    _ = tracker.update(world(banners: [banner(faceTime)]), now: at(3))
-    // The user answers at t=4: the audio starts, then the banner goes.
-    _ = tracker.update(world(audio: [(faceTime, true, true)], banners: [banner(faceTime)]), now: at(4))
-    let connected = tracker.update(world(audio: [(faceTime, true, true)]), now: at(5.7))
-    XCTAssertEqual(connected.count, 1)
-    XCTAssertEqual(connected[0].id, ring[0].id)
-    XCTAssertEqual(connected[0].state, .connected)
-    XCTAssertEqual(connected[0].title, "Aarav Mehta")
-    XCTAssertEqual(connected[0].connectedAt, at(4))
-    XCTAssertEqual(connected[0].actions, [.open])
-    // Nothing is reported as missed afterwards.
-    for s in stride(from: 6.0, through: 20.0, by: 2.0) {
-      XCTAssertTrue(tracker.update(world(audio: [(faceTime, true, true)]), now: at(s)).isEmpty)
-    }
-  }
-
-  func testDeclinedFromTheIsland() {
-    let ring = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    tracker.markPressed(id: ring[0].id, action: .decline, now: at(2))
-    XCTAssertTrue(tracker.update(world(), now: at(2.3)).isEmpty)
-    let updates = tracker.update(world(), now: at(3.5))
-    XCTAssertEqual(updates.map(\.state), [.declined])
-    XCTAssertEqual(updates[0].id, ring[0].id)
-    XCTAssertFalse(tracker.hasSessions)
-  }
-
-  func testARingThatRangOutIsMissed() {
-    let ring = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    _ = tracker.update(world(banners: [banner(faceTime)]), now: at(25))
-    // The banner goes at t=26; nothing connects.
-    XCTAssertTrue(tracker.update(world(), now: at(26)).isEmpty)
-    XCTAssertTrue(tracker.update(world(), now: at(27.2)).isEmpty)
-    XCTAssertTrue(tracker.update(world(), now: at(28.5)).isEmpty)
-    let updates = tracker.update(world(), now: at(29.5))
-    XCTAssertEqual(updates.map(\.state), [.missed])
-    XCTAssertEqual(updates[0].id, ring[0].id)
-  }
-
-  func testABannerThatFlickersDoesNotEndTheRing() {
-    _ = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    XCTAssertTrue(tracker.update(world(), now: at(5.0)).isEmpty)
-    XCTAssertTrue(tracker.update(world(banners: [banner(faceTime)]), now: at(5.4)).isEmpty)
-    XCTAssertTrue(tracker.update(world(), now: at(7.0)).isEmpty)
-    XCTAssertTrue(tracker.update(world(banners: [banner(faceTime)]), now: at(7.4)).isEmpty)
-    XCTAssertTrue(tracker.update(world(), now: at(15)).isEmpty)  // missing since 15; not over yet
-  }
-
-  func testAnsweredOnTheIslandButNeverConnectingEndsNotMisses() {
-    let ring = tracker.update(world(banners: [banner(faceTime)]), now: at(0))
-    tracker.markPressed(id: ring[0].id, action: .accept, now: at(2))
-    _ = tracker.update(world(), now: at(2.2))
-    XCTAssertTrue(tracker.update(world(), now: at(6)).isEmpty)
-    let updates = tracker.update(world(), now: at(10))
-    XCTAssertEqual(updates.map(\.state), [.ended])
-  }
-
-  func testACallThatAlreadyWasLiveIsNotAnsweredByARingFromTheSameApp() {
-    _ = tracker.update(world(audio: [(zoom, true, true)]), now: at(0))
-    let live = tracker.update(world(audio: [(zoom, true, true)]), now: at(2))
-    // A second call arrives while the first is on: the audio predates the ring.
-    let ring = tracker.update(world(audio: [(zoom, true, true)], banners: [banner(zoom, caller: "Rohan Sharma")]), now: at(30))
-    XCTAssertEqual(ring.map(\.state), [.incoming])
-    XCTAssertNotEqual(ring[0].id, live[0].id)
-    XCTAssertTrue(tracker.update(world(audio: [(zoom, true, true)], banners: [banner(zoom, caller: "Rohan Sharma")]), now: at(32)).isEmpty)
-  }
-
   // Waiting rooms and outgoing rings
-
-  func testAWaitingRoomMustBeSeenForAMoment() {
-    let wait = CallWorld.WindowInfo(service: nil, title: nil, phase: .waiting)
-    XCTAssertTrue(tracker.update(world(windows: [zoom.bundleId: wait]), now: at(0)).isEmpty)
-    XCTAssertTrue(tracker.update(world(windows: [zoom.bundleId: wait]), now: at(0.5)).isEmpty)
-    let updates = tracker.update(world(windows: [zoom.bundleId: wait]), now: at(1.2))
-    XCTAssertEqual(updates.map(\.state), [.waiting])
-    XCTAssertEqual(updates[0].actions, [.open])
-  }
-
-  func testBeingLetInConnectsTheSameSession() {
-    let wait = CallWorld.WindowInfo(service: nil, title: nil, phase: .waiting)
-    _ = tracker.update(world(windows: [zoom.bundleId: wait]), now: at(0))
-    let waiting = tracker.update(world(windows: [zoom.bundleId: wait]), now: at(1.2))
-    let idle = CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
-    _ = tracker.update(world(audio: [(zoom, true, true)], windows: [zoom.bundleId: idle]), now: at(5))
-    let connected = tracker.update(world(audio: [(zoom, true, true)], windows: [zoom.bundleId: idle]), now: at(6.7))
-    XCTAssertEqual(connected.map(\.state), [.connected])
-    XCTAssertEqual(connected[0].id, waiting[0].id)
-  }
-
-  func testALobbyWithALiveMicConnectsWhenTheWaitTextGoes() {
-    // The mic was already live in the lobby, so audio never "starts" afterwards.
-    let wait = CallWorld.WindowInfo(service: nil, title: nil, phase: .waiting)
-    let live = [(zoom, true, true)]
-    _ = tracker.update(world(audio: live, windows: [zoom.bundleId: wait]), now: at(0))
-    XCTAssertTrue(tracker.update(world(audio: live, windows: [zoom.bundleId: wait]), now: at(1.2)).map(\.state) == [.waiting])
-    XCTAssertTrue(tracker.update(world(audio: live, windows: [zoom.bundleId: wait]), now: at(4)).isEmpty)
-    let idle = CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
-    let connected = tracker.update(world(audio: live, windows: [zoom.bundleId: idle]), now: at(6))
-    XCTAssertEqual(connected.map(\.state), [.connected])
-  }
-
-  func testGivingUpOnAWaitEnds() {
-    let wait = CallWorld.WindowInfo(service: nil, title: nil, phase: .waiting)
-    _ = tracker.update(world(windows: [zoom.bundleId: wait]), now: at(0))
-    _ = tracker.update(world(windows: [zoom.bundleId: wait]), now: at(1.2))
-    let idle = CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
-    XCTAssertTrue(tracker.update(world(windows: [zoom.bundleId: idle]), now: at(4)).isEmpty)
-    let updates = tracker.update(world(windows: [zoom.bundleId: idle]), now: at(6.5))
-    XCTAssertEqual(updates.map(\.state), [.ended])
-    XCTAssertFalse(tracker.hasSessions)
-  }
-
-  func testAnOutgoingRingThenAnswered() {
-    let ringing = CallWorld.WindowInfo(service: nil, title: nil, phase: .outgoing)
-    _ = tracker.update(world(windows: [faceTime.bundleId: ringing]), now: at(0))
-    let out = tracker.update(world(windows: [faceTime.bundleId: ringing]), now: at(1.1))
-    XCTAssertEqual(out.map(\.state), [.outgoing])
-    let idle = CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
-    _ = tracker.update(world(audio: [(faceTime, true, true)], windows: [faceTime.bundleId: idle]), now: at(5))
-    let connected = tracker.update(world(audio: [(faceTime, true, true)], windows: [faceTime.bundleId: idle]), now: at(6.7))
-    XCTAssertEqual(connected.map(\.state), [.connected])
-    XCTAssertEqual(connected[0].id, out[0].id)
-  }
-
-  func testWaitTextDuringALiveCallIsIgnored() {
-    _ = tracker.update(world(audio: [(zoom, true, true)]), now: at(0))
-    _ = tracker.update(world(audio: [(zoom, true, true)]), now: at(2))
-    let wait = CallWorld.WindowInfo(service: nil, title: nil, phase: .waiting)
-    for s in stride(from: 3.0, through: 10.0, by: 1.0) {
-      XCTAssertTrue(tracker.update(world(audio: [(zoom, true, true)], windows: [zoom.bundleId: wait]), now: at(s)).isEmpty)
-    }
-  }
 
   // Several at once, and the clock
 

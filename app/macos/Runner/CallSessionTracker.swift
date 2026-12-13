@@ -1,20 +1,23 @@
 import Foundation
 
-// The session state machine of Phase 6 call detection. Pure: it is fed snapshots of
-// what the world looks like (which call apps have audio running, which incoming-call
-// banners are on screen, what window text says) plus a clock, and answers with the
-// events to send to Dart. No CoreAudio, no Accessibility, no timers of its own.
+// The session state machine of call detection. Pure: it is fed snapshots of what the world
+// looks like (which call apps have audio running, what their windows and tabs say) plus a
+// clock, and answers with the events to send to Dart. No CoreAudio, no Accessibility, no
+// timers of its own.
+//
+// It only follows a call that is going on: its audio starts, it runs, it ends. Incoming rings,
+// outgoing rings and waiting rooms are not detected.
 
 /// The pill's call states, spelled exactly as the Dart side's CallState enum.
 enum CallSessionState: String {
-  case incoming, outgoing, waiting, connected, inCall, ended, missed, declined
+  case inCall, ended
 
-  var isExit: Bool { self == .ended || self == .missed || self == .declined }
+  var isExit: Bool { self == .ended }
 }
 
 /// Spelled exactly as the Dart side's CallAction enum.
 enum CallActionName: String {
-  case open, accept, decline, leave
+  case open
 }
 
 /// One event for Dart: a call's current state. The same `id` keeps meaning the same
@@ -40,11 +43,9 @@ struct CallWorld: Equatable {
   /// Audio activity per call app (key: bundle id), already resolved from CoreAudio
   /// processes. Browsers appear whether or not a call service was matched.
   var audio: [String: AudioPresence] = [:]
-  /// What the app's windows say (key: bundle id): the call service a browser window
-  /// belongs to, a cleaned title, and any waiting-room or ringing text.
+  /// What the app's windows and tabs say (key: bundle id): the call service a browser tab
+  /// belongs to and a cleaned title.
   var windows: [String: WindowInfo] = [:]
-  /// Incoming-call banners currently on screen.
-  var banners: [IncomingBanner] = []
   /// Whether the camera is on anywhere.
   var cameraInUse = false
 
@@ -57,7 +58,9 @@ struct CallWorld: Equatable {
   struct WindowInfo: Equatable {
     var service: CallService?
     var title: String?
-    var phase: CallWindowPhase
+    /// True when a browser's whole tab list was read (not only its front windows), so a
+    /// service that is not in it really is not open.
+    var tabsRead = false
   }
 }
 
@@ -66,18 +69,9 @@ final class CallSessionTracker {
     /// How long both input and output must be off before a call is over, so
     /// muting (input off, output still on) never ends one and a hiccup does not.
     var endGrace: TimeInterval = 6.0
-    /// A banner has to be gone this long before the ring counts as over.
-    var bannerGone: TimeInterval = 1.0
-    /// After the ring ends, nothing connecting within this long means it was missed.
-    var missedGrace: TimeInterval = 3.0
-    /// The same, when the user pressed Accept from the island.
-    var answeredGrace: TimeInterval = 6.0
-    /// A waiting-room or ringing text has to hold this long before it is believed.
-    var phaseConfirm: TimeInterval = 1.0
-    /// ...and has to be gone this long before the wait is over.
-    var phaseGone: TimeInterval = 2.0
-    /// Pressing Decline counts for this long after the ring ends.
-    var declineWindow: TimeInterval = 10.0
+    /// The same for a browser call, which is judged by its microphone alone (muting keeps the
+    /// capture open, so nothing short of leaving the call closes it): leaving should show quickly.
+    var browserEndGrace: TimeInterval = 3.0
   }
 
   var timing = Timing()
@@ -93,11 +87,7 @@ final class CallSessionTracker {
     var connectedAt: Date?
     var actions: [CallActionName] = [.open]
     var lastActive: Date?
-    var bannerMissingSince: Date?
-    var ringEndedAt: Date?
-    var declinePressedAt: Date?
-    var acceptPressedAt: Date?
-    var phaseMissingSince: Date?
+    var serviceMissingSince: Date?
     var emitted: CallUpdate?
   }
 
@@ -106,29 +96,25 @@ final class CallSessionTracker {
     var outputSince: Date?
   }
 
-  private struct PhaseCandidate {
-    var phase: CallWindowPhase
-    var since: Date
-  }
-
-  private var sessions: [String: Session] = [:]  // by session key
+  private var sessions: [String: Session] = [:]  // by app bundle id
   private var candidates: [String: Candidate] = [:]  // by app bundle id
-  private var phaseCandidates: [String: PhaseCandidate] = [:]
   private var counter = 0
 
   var hasSessions: Bool { !sessions.isEmpty }
 
   /// How often to call [update] with the last world while nothing else changes:
-  /// quickly while something is deciding (a sustain, a ring, a wait), slowly while
-  /// calls are simply live, not at all when there is nothing to watch.
+  /// quickly while an app's audio is being weighed (a sustain), slowly while calls are
+  /// simply live, not at all when there is nothing to watch.
   var clockInterval: TimeInterval? {
-    let live = Set(sessions.values.filter { $0.state == .connected || $0.state == .inCall }.map(\.app.bundleId))
-    let deciding =
-      !phaseCandidates.isEmpty
-      || candidates.contains { !live.contains($0.key) && ($0.value.inputSince != nil || $0.value.outputSince != nil) }
-      || sessions.values.contains { $0.state != .connected && $0.state != .inCall }
+    let live = Set(sessions.values.map(\.app.bundleId))
+    let deciding = candidates.contains { !live.contains($0.key) && ($0.value.inputSince != nil || $0.value.outputSince != nil) }
     if deciding { return 0.5 }
     return sessions.isEmpty ? nil : 1.0
+  }
+
+  /// Whether a call is being tracked for this app (key: bundle id).
+  func hasSession(forApp bundleId: String) -> Bool {
+    sessions.values.contains { $0.app.bundleId == bundleId }
   }
 
   /// The session id and app of everything live, for the control channel.
@@ -137,34 +123,26 @@ final class CallSessionTracker {
     return (s.app, s.state, s.title)
   }
 
-  /// The user pressed Decline or Accept from the island.
-  func markPressed(id: String, action: CallActionName, now: Date) {
-    guard let key = sessions.first(where: { $0.value.id == id })?.key else { return }
-    switch action {
-    case .decline: sessions[key]?.declinePressedAt = now
-    case .accept: sessions[key]?.acceptPressedAt = now
-    default: break
-    }
-  }
-
   // MARK: Update
 
   func update(_ world: CallWorld, now: Date) -> [CallUpdate] {
     var out: [CallUpdate] = []
 
     trackCandidates(world, now: now)
-    updateAudioSessions(world, now: now)
-    updateRingSessions(world, now: now, out: &out)
-    updatePhaseSessions(world, now: now, out: &out)
-    startAudioSessions(world, now: now)
+    updateSessions(world, now: now)
+    startSessions(world, now: now)
 
     // Video, titles, and the diff against what was last sent.
     for key in sessions.keys.sorted() {
       guard var s = sessions[key] else { continue }
       let info = world.windows[s.app.bundleId]
-      if s.state == .connected || s.state == .inCall || s.state == .waiting || s.state == .outgoing {
+      if s.state == .inCall {
         if world.cameraInUse { s.isVideo = true }
-        if let service = info?.service, s.serviceName == nil || s.serviceName != service.name { s.serviceName = service.name }
+        // A browser's call stays the call it began as: another tab matching is not this call
+        // becoming that one (it ends, and the other starts fresh).
+        if let service = info?.service, s.serviceName == nil || (s.serviceName != service.name && s.app.kind != .browser) {
+          s.serviceName = service.name
+        }
         if s.title == nil, let title = info?.title { s.title = title }
       }
       sessions[key] = s
@@ -173,7 +151,12 @@ final class CallSessionTracker {
     }
 
     // Exits go out once, then the session is forgotten.
-    for key in sessions.keys.sorted() where sessions[key]?.state.isExit == true { sessions[key] = nil }
+    for key in sessions.keys.sorted() where sessions[key]?.state.isExit == true {
+      // A call that ended starts counting from nothing: a mic that stayed on (a browser's)
+      // must not give the next call this one's start time.
+      if let app = sessions[key]?.app { candidates[app.bundleId] = nil }
+      sessions[key] = nil
+    }
     return out
   }
 
@@ -207,99 +190,30 @@ final class CallSessionTracker {
 
   // MARK: Live calls
 
-  private func updateAudioSessions(_ world: CallWorld, now: Date) {
+  private func updateSessions(_ world: CallWorld, now: Date) {
     for key in sessions.keys.sorted() {
-      guard var s = sessions[key], s.state == .connected || s.state == .inCall else { continue }
+      guard var s = sessions[key], s.state == .inCall else { continue }
       let presence = world.audio[s.app.bundleId]
-      if presence?.input == true || presence?.output == true {
+      // A browser makes sound for many reasons (any tab playing); only its microphone being
+      // open says the call is still going. Muting keeps the capture open, so it never ends one.
+      let isBrowser = s.app.kind == .browser
+      let alive = isBrowser ? presence?.input == true : (presence?.input == true || presence?.output == true)
+      if alive {
         s.lastActive = now
-      } else if let last = s.lastActive, now.timeIntervalSince(last) >= timing.endGrace {
+      } else if let last = s.lastActive, now.timeIntervalSince(last) >= (isBrowser ? timing.browserEndGrace : timing.endGrace) {
         s.state = .ended
         s.actions = [.open]
       }
-      sessions[key] = s
-    }
-  }
-
-  /// A call from audio alone: nothing announced it, so the mic itself is the event.
-  private func startAudioSessions(_ world: CallWorld, now: Date) {
-    for (key, presence) in world.audio {
-      let app = presence.app
-      let service = world.windows[key]?.service
-      // A browser only counts once a window says which call service is open.
-      if app.kind == .browser && service == nil { continue }
-      // Already has a call (or a ring/wait that answering will turn into one).
-      if sessions.values.contains(where: { $0.app.bundleId == key && $0.state != .ended }) { continue }
-      guard let since = sustainedSince(key, app: app, service: service, now: now) else { continue }
-      var s = Session(id: nextId(app), createdAt: now, app: app, state: .inCall, serviceName: service?.name, title: world.windows[key]?.title)
-      s.connectedAt = since
-      s.lastActive = now
-      sessions[key] = s
-    }
-  }
-
-  // MARK: Incoming rings
-
-  private func updateRingSessions(_ world: CallWorld, now: Date, out: inout [CallUpdate]) {
-    // A banner nobody is tracking yet starts a ring.
-    for banner in world.banners {
-      let ringKey = "ring:" + banner.app.bundleId
-      if var existing = sessions[ringKey], existing.state == .incoming {
-        existing.bannerMissingSince = nil
-        existing.ringEndedAt = nil
-        if let caller = banner.caller { existing.title = caller }
-        existing.actions = actions(for: banner)
-        existing.isVideo = existing.isVideo || banner.isVideo
-        sessions[ringKey] = existing
-      } else if sessions[ringKey] == nil {
-        var s = Session(id: nextId(banner.app), createdAt: now, app: banner.app, state: .incoming, title: banner.caller)
-        s.isVideo = banner.isVideo
-        s.actions = actions(for: banner)
-        sessions[ringKey] = s
-      }
-    }
-
-    for key in sessions.keys.sorted() where key.hasPrefix("ring:") {
-      guard var s = sessions[key], s.state == .incoming else { continue }
-      let appKey = s.app.bundleId
-      let bannerVisible = world.banners.contains { $0.app.bundleId == appKey }
-      if !bannerVisible {
-        if s.bannerMissingSince == nil { s.bannerMissingSince = now }
-        if s.ringEndedAt == nil, let missing = s.bannerMissingSince, now.timeIntervalSince(missing) >= timing.bannerGone {
-          s.ringEndedAt = missing
-        }
-      }
-      let service = world.windows[appKey]?.service
-      // Answered: the app's audio is now live, banner or not.
-      if let since = sustainedSince(appKey, app: s.app, service: service, now: now), !since.isBefore(s.createdAt) {
-        s.state = .connected
-        s.connectedAt = since
-        s.actions = [.open]
-        s.lastActive = now
-        // The ring becomes the app's call; a call it replaces is over.
-        if var old = sessions[appKey], !old.state.isExit {
-          old.state = .ended
-          old.actions = [.open]
-          sessions[appKey] = old
-          if let update = emit(&old) { out.append(update) }
-          sessions[appKey] = nil
-        }
-        sessions[key] = nil
-        sessions[appKey] = s
-        continue
-      }
-      if let ended = s.ringEndedAt {
-        let declined = s.declinePressedAt.map { abs(ended.timeIntervalSince($0)) <= timing.declineWindow } ?? false
-        if declined {
-          s.state = .declined
-          s.actions = []
+      // The call's tab is gone (closed, or it left the call for another page): over, even if
+      // some other tab keeps the microphone busy.
+      if isBrowser, !s.state.isExit, let info = world.windows[s.app.bundleId], info.tabsRead {
+        if info.service?.name == s.serviceName {
+          s.serviceMissingSince = nil
         } else {
-          let audioStarting = candidates[appKey]?.inputSince != nil
-          let grace = s.acceptPressedAt != nil ? timing.answeredGrace : timing.missedGrace
-          let waited = now.timeIntervalSince(ended)
-          if waited >= grace && !(audioStarting && waited < grace + timing.missedGrace) {
-            s.state = s.acceptPressedAt != nil ? .ended : .missed
-            s.actions = []
+          if s.serviceMissingSince == nil { s.serviceMissingSince = now }
+          if let missing = s.serviceMissingSince, now.timeIntervalSince(missing) >= timing.browserEndGrace {
+            s.state = .ended
+            s.actions = [.open]
           }
         }
       }
@@ -307,74 +221,22 @@ final class CallSessionTracker {
     }
   }
 
-  private func actions(for banner: IncomingBanner) -> [CallActionName] {
-    var list: [CallActionName] = [.open]
-    if banner.canAccept { list.append(.accept) }
-    if banner.canDecline { list.append(.decline) }
-    return list
-  }
-
-  // MARK: Waiting rooms and outgoing rings
-
-  private func updatePhaseSessions(_ world: CallWorld, now: Date, out: inout [CallUpdate]) {
-    for (key, info) in world.windows {
-      let blocked = sessions.values.contains { $0.app.bundleId == key && ($0.state == .connected || $0.state == .inCall || $0.state == .incoming) }
-      guard !blocked, info.phase != .idle, let app = world.audio[key]?.app ?? phaseApp(key, world: world) else {
-        phaseCandidates[key] = nil
-        continue
-      }
-      let wanted: CallSessionState = info.phase == .waiting ? .waiting : .outgoing
-      if var s = sessions[key], s.state == .waiting || s.state == .outgoing {
-        s.phaseMissingSince = nil
-        s.state = wanted
-        sessions[key] = s
-        continue
-      }
-      if let candidate = phaseCandidates[key], candidate.phase == info.phase {
-        if now.timeIntervalSince(candidate.since) >= timing.phaseConfirm, sessions[key] == nil {
-          var s = Session(id: nextId(app), createdAt: now, app: app, state: wanted, serviceName: info.service?.name, title: info.title)
-          s.actions = [.open]
-          sessions[key] = s
-          phaseCandidates[key] = nil
-        }
-      } else {
-        phaseCandidates[key] = PhaseCandidate(phase: info.phase, since: now)
-      }
-    }
-    for key in phaseCandidates.keys where world.windows[key]?.phase ?? CallWindowPhase.idle == .idle { phaseCandidates[key] = nil }
-
-    // A wait or a ring that went away without the call connecting is over.
-    for key in sessions.keys.sorted() {
-      guard var s = sessions[key], s.state == .waiting || s.state == .outgoing else { continue }
-      let phase = world.windows[s.app.bundleId]?.phase ?? CallWindowPhase.idle
-      let service = world.windows[s.app.bundleId]?.service
-      let sustained = sustainedSince(s.app.bundleId, app: s.app, service: service, now: now)
-      // Audio that starts after the wait began is the answer. A lobby that already
-      // has a live mic preview never "starts", so there the wait text going away
-      // while audio is live is what means "let in".
-      if let since = sustained, !since.isBefore(s.createdAt) || phase == .idle {
-        s.state = .connected
-        s.connectedAt = since.isBefore(s.createdAt) ? s.createdAt : since
-        s.lastActive = now
-        s.actions = [.open]
-        sessions[key] = s
-        continue
-      }
-      if phase == .idle {
-        if s.phaseMissingSince == nil { s.phaseMissingSince = now }
-        if let missing = s.phaseMissingSince, now.timeIntervalSince(missing) >= timing.phaseGone {
-          s.state = .ended
-          s.actions = []
-        }
-      } else {
-        s.phaseMissingSince = nil
-      }
+  /// A call from audio alone: nothing announced it, so the mic itself is the event.
+  private func startSessions(_ world: CallWorld, now: Date) {
+    for (key, presence) in world.audio {
+      let app = presence.app
+      let service = world.windows[key]?.service
+      // A browser only counts once a tab says which call service is open.
+      if app.kind == .browser && service == nil { continue }
+      // One that just ended still counts this tick: its event has to go out before another
+      // call takes its place (the next tick starts it, with a fresh clock).
+      if sessions.values.contains(where: { $0.app.bundleId == key }) { continue }
+      guard let since = sustainedSince(key, app: app, service: service, now: now) else { continue }
+      var s = Session(id: nextId(app), createdAt: now, app: app, state: .inCall, serviceName: service?.name, title: world.windows[key]?.title)
+      s.connectedAt = since
+      s.lastActive = now
       sessions[key] = s
     }
-  }
-
-  private func phaseApp(_ key: String, world: CallWorld) -> CallApp? {
-    CallAppCatalog.app(withBundleId: key)
   }
 
   // MARK: Emission

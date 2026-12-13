@@ -3,8 +3,8 @@ import Cocoa
 import CoreAudio
 import Darwin
 
-// The system half of Phase 6 call detection: CoreAudio per-process audio state,
-// Accessibility reads of windows and notification banners, and app icons. Each piece
+// The system half of call detection: CoreAudio per-process audio state, a browser's tab
+// titles (Automation), a native app's window titles (Accessibility), and app icons. Each piece
 // only *observes* and hands plain values to the pure layer (CallCatalog.swift /
 // CallSessionTracker.swift). Nothing here imports Flutter, so it can be exercised
 // outside the app.
@@ -95,6 +95,14 @@ final class CallAudioWatcher {
     for (id, _) in tracked { removeListeners(for: id) }
     tracked.removeAll()
     resolution.removeAll()
+  }
+
+  /// Looks for audio processes that appeared without being announced. CoreAudio's change
+  /// notifications are not reliable for every app (Discord's helpers never delivered one), so
+  /// the adapter also asks once a second; this is the cheap part of that, a process list read.
+  func poll() {
+    guard started, #available(macOS 14.2, *) else { return }
+    syncProcesses()
   }
 
   /// Per call app (key: bundle id): is any of its processes running input / output.
@@ -217,12 +225,11 @@ final class CallAudioWatcher {
   }
 }
 
-// MARK: - Accessibility: what an app's windows say
+// MARK: - Accessibility: a native app's window titles
 
 enum CallAccessibility {
-  /// Read-only. Never prompts: Accessibility is something the user grants in
-  /// System Settings, as for Now Playing and Clock; without it, names, browser
-  /// calls, banners and waiting-room text are simply unavailable.
+  /// Without it only a native app's window title is unavailable: whether a call is going on
+  /// comes from audio (and a browser's tabs from Automation). A check only, never a prompt.
   static var isTrusted: Bool { AXIsProcessTrusted() }
 
   static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -235,31 +242,11 @@ enum CallAccessibility {
     return value
   }
 
-  static func children(_ element: AXUIElement) -> [AXUIElement] {
-    (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-  }
-
   static func windows(of pid: pid_t) -> [AXUIElement] {
     let app = AXUIElementCreateApplication(pid)
     // A hung app must not hang the reader.
     AXUIElementSetMessagingTimeout(app, 0.4)
     return (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
-  }
-
-  /// Texts of one subtree, shallow and capped: titles, descriptions and values.
-  static func texts(in root: AXUIElement, maxDepth: Int, maxNodes: Int) -> [String] {
-    var out: [String] = []
-    var visited = 0
-    func walk(_ element: AXUIElement, _ depth: Int) {
-      guard depth <= maxDepth, visited < maxNodes else { return }
-      visited += 1
-      for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
-        if let text = string(element, name) { out.append(text) }
-      }
-      for child in children(element) { walk(child, depth + 1) }
-    }
-    walk(root, 0)
-    return out
   }
 }
 
@@ -268,21 +255,29 @@ enum CallAccessibility {
 /// apps also give a shallow pass over their static text, for waiting-room and
 /// ringing messages.
 enum CallWindowReader {
-  static func info(for app: CallApp, pid: pid_t) -> CallWorld.WindowInfo? {
-    guard CallAccessibility.isTrusted else { return nil }
-    let windows = CallAccessibility.windows(of: pid)
-    guard !windows.isEmpty else { return nil }
-    let titles = windows.compactMap { CallAccessibility.string($0, kAXTitleAttribute) }
-    var texts: [String] = []
-    if app.kind == .native {
-      for window in windows.prefix(3) { texts += CallAccessibility.texts(in: window, maxDepth: 6, maxNodes: 80) }
+  /// [readTabs]: a browser is asked for every tab's title (see BrowserTabs); false leaves it
+  /// to the front windows' titles, which costs the browser nothing.
+  static func info(for app: CallApp, pid: pid_t, readTabs: Bool = true) -> CallWorld.WindowInfo? {
+    // Windows need Accessibility; a browser's tabs do not.
+    let windows = CallAccessibility.isTrusted ? CallAccessibility.windows(of: pid) : []
+    var titles = windows.compactMap { CallAccessibility.string($0, kAXTitleAttribute) }
+    var tabsRead = false
+    if app.kind == .browser && readTabs {
+      // A window's title is only its front tab's, and Accessibility only lists the windows
+      // on the current Space. A meeting in a background tab, a minimized window or another
+      // Space is found by asking the browser for every tab's title.
+      if let tabs = BrowserTabs.titles(bundleId: app.bundleId) {
+        titles += tabs
+        tabsRead = true
+      }
     }
+    guard !windows.isEmpty || !titles.isEmpty else { return nil }
 
     var service: CallService?
     var rawTitle: String?
     if app.kind == .browser {
       guard let match = CallServiceMatcher.service(forTitles: titles) else {
-        return CallWorld.WindowInfo(service: nil, title: nil, phase: .idle)
+        return CallWorld.WindowInfo(service: nil, title: nil, tabsRead: tabsRead)
       }
       service = match.service
       rawTitle = match.title
@@ -291,10 +286,12 @@ enum CallWindowReader {
     }
     let cleaned = rawTitle.flatMap { CallTitleCleaner.clean($0, app: app, serviceName: service?.name) }
     // For native apps every window title is a candidate for the meeting's name.
-    let title =
-      cleaned
-      ?? (app.kind == .native ? titles.lazy.compactMap { CallTitleCleaner.clean($0, app: app, serviceName: nil) }.first : nil)
-    return CallWorld.WindowInfo(service: service, title: title, phase: CallPhrases.phase(forTexts: titles + texts))
+    let title: String? =
+      app.kind == .native && !app.titleNamesTheCall
+      ? nil
+      : cleaned
+        ?? (app.kind == .native ? titles.lazy.compactMap { CallTitleCleaner.clean($0, app: app, serviceName: nil) }.first : nil)
+    return CallWorld.WindowInfo(service: service, title: title, tabsRead: tabsRead)
   }
 
   /// Brings the app forward and, when we know which window the call is in, raises it.
@@ -312,81 +309,134 @@ enum CallWindowReader {
   }
 }
 
-// MARK: - Accessibility: incoming-call banners
+// MARK: - Browser tabs (Automation)
 
-/// Finds incoming-call banners in Notification Center. Polls cheaply (one
-/// Accessibility call for the window list) and only walks windows it has not
-/// already judged, so an idle poll costs almost nothing.
-///
-/// FRAGILE and unverified against a real call banner: the banner's Accessibility
-/// shape is the same technique RingingNotificationController relies on for the
-/// Clock alarm banner (actions on the banner element, "Name:Accept\nTarget:...").
-final class CallBannerReader {
-  struct Handle {
-    let rawName: String
-    let element: AXUIElement
-  }
+/// The title of every tab in every window of a browser, read by asking the browser
+/// (macOS Automation, explained by NSAppleEventsUsageDescription). Needed because a call
+/// in a background tab, a minimized window or another Space is invisible to the window
+/// titles Accessibility gives. Never launches the browser, and the first use asks the
+/// user to allow Islandia to control it; if they say no it stays quiet for a while.
+enum BrowserTabs {
+  private static let lock = NSLock()
+  private static var cache: [String: (at: Date, titles: [String])] = [:]
+  private static var retryAt: [String: Date] = [:]
+  private static var inFlight: Set<String> = []
+  /// Its own queue: a browser with many tabs can take seconds to answer, and nothing else
+  /// (the banner scan, the window reads) should wait for it.
+  private static let queue = DispatchQueue(label: "islandia.call-activity.browser-tabs", qos: .utility)
 
-  struct Hit {
-    let banner: IncomingBanner
-    let handles: [Handle]
-  }
+  /// How long a reading is reused before asking again, and how long an old one is still
+  /// trusted while the next is on its way.
+  private static let reuse: TimeInterval = 3
+  private static let trustFor: TimeInterval = 30
+  private static let retryAfterDenied: TimeInterval = 120
+  private static let retryAfterFailure: TimeInterval = 10
+  private static let notAuthorized = -1743
 
-  private static let notificationCenterBundleId = "com.apple.notificationcenterui"
-  private var judgedNotBanners: [AXUIElement] = []
-  private var scans = 0
-
-  /// Everything currently on screen that is an incoming call. Call off the main thread.
-  func scan() -> [Hit] {
-    guard CallAccessibility.isTrusted,
-      let nc = NSRunningApplication.runningApplications(withBundleIdentifier: Self.notificationCenterBundleId).first
-    else {
-      judgedNotBanners.removeAll()
-      return []
+  /// The last reading, or nil when there isn't one (not allowed, not answered yet, or the
+  /// browser is not running), so "no call tab" is never confused with "could not look".
+  /// Never waits: a stale or missing reading starts a refresh in the background and the next
+  /// poll picks it up. The first refresh is what asks the user to allow Islandia to control
+  /// the browser.
+  static func titles(bundleId: String) -> [String]? {
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty else { return nil }
+    let now = Date()
+    lock.lock()
+    defer { lock.unlock() }
+    let cached = cache[bundleId]
+    let stale = cached.map { now.timeIntervalSince($0.at) >= reuse } ?? true
+    // Date's own comparison operators crash on the macOS 27 beta this was built against
+    // (see CallSessionTracker), so compare the intervals instead.
+    let waiting = retryAt[bundleId].map { $0.timeIntervalSinceReferenceDate > now.timeIntervalSinceReferenceDate } ?? false
+    if stale, !inFlight.contains(bundleId), !waiting {
+      inFlight.insert(bundleId)
+      queue.async { refresh(bundleId) }
     }
-    scans += 1
-    let windows = CallAccessibility.windows(of: nc.processIdentifier)
-    // Forget judged windows that have gone; re-judge the rest now and then, in case
-    // a banner's text arrived after it appeared.
-    judgedNotBanners = judgedNotBanners.filter { known in windows.contains { CFEqual($0, known) } }
-    if scans % 8 == 0 { judgedNotBanners.removeAll() }
-
-    var hits: [Hit] = []
-    for window in windows {
-      if judgedNotBanners.contains(where: { CFEqual($0, window) }) { continue }
-      let (texts, handles) = Self.collect(window)
-      let names = handles.map(\.rawName)
-      if let banner = CallBannerParser.parse(texts: texts, actionNames: names) {
-        hits.append(Hit(banner: banner, handles: handles))
-      } else {
-        judgedNotBanners.append(window)
-      }
-    }
-    return hits
+    if let cached, now.timeIntervalSince(cached.at) < trustFor { return cached.titles }
+    return nil
   }
 
-  private static func collect(_ root: AXUIElement) -> ([String], [Handle]) {
-    var texts: [String] = []
-    var handles: [Handle] = []
-    var visited = 0
-    func walk(_ element: AXUIElement, _ depth: Int) {
-      guard depth <= 10, visited < 150 else { return }
-      visited += 1
-      for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
-        if let text = CallAccessibility.string(element, name) { texts.append(text) }
-      }
-      var names: CFArray?
-      if AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] {
-        for name in list { handles.append(Handle(rawName: name, element: element)) }
-      }
-      for child in CallAccessibility.children(element) { walk(child, depth + 1) }
+  /// Brings the tab whose title contains [text] to the front of its window and that window to
+  /// the front of the browser, wherever it is (a background tab, another Space). True when one
+  /// was found. Chromium browsers and Safari only; anything else, or a refusal, is false.
+  static func reveal(bundleId: String, matching text: String?) -> Bool {
+    guard let text, !text.isEmpty,
+      !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty
+    else { return false }
+    let needle = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    let source: String
+    if bundleId == "com.apple.Safari" {
+      source = """
+        with timeout of 5 seconds
+          tell application id "\(bundleId)"
+            repeat with w from 1 to count of windows
+              repeat with t from 1 to count of tabs of window w
+                if (name of tab t of window w) contains "\(needle)" then
+                  set current tab of window w to tab t of window w
+                  set index of window w to 1
+                  return true
+                end if
+              end repeat
+            end repeat
+          end tell
+          return false
+        end timeout
+        """
+    } else {
+      source = """
+        with timeout of 5 seconds
+          tell application id "\(bundleId)"
+            repeat with w from 1 to count of windows
+              repeat with t from 1 to count of tabs of window w
+                if (title of tab t of window w) contains "\(needle)" then
+                  set active tab index of window w to t
+                  set index of window w to 1
+                  return true
+                end if
+              end repeat
+            end repeat
+          end tell
+          return false
+        end timeout
+        """
     }
-    walk(root, 0)
-    return (texts, handles)
+    var error: NSDictionary?
+    let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+    return error == nil && result?.booleanValue == true
   }
 
-  static func press(_ handle: Handle) -> Bool {
-    AXUIElementPerformAction(handle.element, handle.rawName as CFString) == .success
+  private static func refresh(_ bundleId: String) {
+    let property = bundleId == "com.apple.Safari" ? "name" : "title"
+    let source = """
+      with timeout of 15 seconds
+        tell application id "\(bundleId)" to get \(property) of every tab of every window
+      end timeout
+      """
+    var error: NSDictionary?
+    let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+    lock.lock()
+    defer { lock.unlock() }
+    inFlight.remove(bundleId)
+    if let error {
+      // Not allowed is a decision, so leave it alone for a while; anything else (the browser
+      // was busy, it quit) is worth trying again soon.
+      let code = (error[NSAppleScript.errorNumber] as? Int) ?? 0
+      retryAt[bundleId] = Date().addingTimeInterval(code == notAuthorized ? retryAfterDenied : retryAfterFailure)
+      if code == notAuthorized { cache[bundleId] = nil }
+    } else if let result {
+      retryAt[bundleId] = nil
+      cache[bundleId] = (Date(), flatten(result))
+    }
+  }
+
+  /// The answer is a list of windows, each a list of titles; take every string in it.
+  private static func flatten(_ descriptor: NSAppleEventDescriptor) -> [String] {
+    if descriptor.numberOfItems == 0 { return descriptor.stringValue.map { [$0] } ?? [] }
+    var out: [String] = []
+    for index in 1...descriptor.numberOfItems {
+      if let item = descriptor.atIndex(index) { out += flatten(item) }
+    }
+    return out
   }
 }
 

@@ -5,14 +5,17 @@ import Cocoa
 /// (CallSessionTracker.swift) and turns its updates into plain dictionaries for
 /// CallActivityChannel. No Flutter here, so it runs in a harness too.
 ///
-/// What each source can tell us, in order of how much to trust it:
-///  - A call app's mic/speakers running (CoreAudio): reliable, no permission.
-///  - Names, browser calls, waiting-room text, incoming banners: Accessibility
-///    (`AXIsProcessTrusted`), never auto-prompted; absent without it.
+/// It follows a call that is going on, and nothing else: no incoming or outgoing rings, no
+/// waiting rooms. What each source can tell us:
+///  - A call app's mic/speakers running (CoreAudio): reliable, no permission. This alone says a
+///    native app is in a call.
+///  - A browser's tab titles (macOS Automation, asked for by the system the first time): which
+///    service a browser's microphone belongs to (Google Meet, WhatsApp Web...).
+///  - A native app's window title (Accessibility, only if the user has given it): the meeting's
+///    name where the title carries one. Never asked for.
 ///
-/// Costs: while idle, one cheap Accessibility call per second (the Notification Center
-/// window list) and nothing else. Window reads run only for a call app that has audio
-/// running or is frontmost; the camera log watch runs only while a call is live.
+/// Costs: a process-list read once a second; window and tab reads only for a call app that has
+/// its microphone on or a call going; the camera log watch only while a call is live.
 final class CallActivityAdapter {
   /// One emitted call event, ready for the method channel.
   struct Emission {
@@ -29,21 +32,17 @@ final class CallActivityAdapter {
 
   private let tracker = CallSessionTracker()
   private let audio: CallAudioWatcher
-  private let bannerReader = CallBannerReader()
   private let icons = CallIconProvider()
-  private let workQueue = DispatchQueue(label: "islandia.call-activity.accessibility", qos: .utility)
+  private let workQueue = DispatchQueue(label: "islandia.call-activity.windows", qos: .utility)
 
   private var world = CallWorld()
-  private var bannerHandles: [String: [CallBannerReader.Handle]] = [:]
   private var started = false
 
   private var clockTimer: Timer?
   private var clockInterval: TimeInterval?
   private var windowTimer: Timer?
-  private var bannerTimer: Timer?
+  private var audioTimer: Timer?
   private var windowReadInFlight = false
-  private var bannerScanInFlight = false
-  private var activationObserver: NSObjectProtocol?
   private var stopCamera: (() -> Void)?
 
   init(audio: CallAudioWatcher = CallAudioWatcher()) {
@@ -59,14 +58,9 @@ final class CallActivityAdapter {
     audio.start()
     world.audio = audio.presence()
 
-    // Waiting-room text is only on screen once the app is in front.
-    activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.didActivateApplicationNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in self?.readWindows() }
-
-    bannerTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scanBanners() }
+    // Safety net: CoreAudio does not always say when an app starts or stops using the microphone,
+    // so look again every second and act on a difference exactly as if it had said so.
+    audioTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.pollAudio() }
     pump()
   }
 
@@ -75,17 +69,14 @@ final class CallActivityAdapter {
     started = false
     audio.stop()
     audio.onChange = nil
-    if let observer = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-    activationObserver = nil
-    for timer in [clockTimer, windowTimer, bannerTimer] { timer?.invalidate() }
+    for timer in [clockTimer, windowTimer, audioTimer] { timer?.invalidate() }
     clockTimer = nil
     windowTimer = nil
-    bannerTimer = nil
+    audioTimer = nil
     clockInterval = nil
     stopCamera?()
     stopCamera = nil
     world = CallWorld()
-    bannerHandles.removeAll()
   }
 
   // MARK: Inputs
@@ -96,36 +87,20 @@ final class CallActivityAdapter {
     pump()
   }
 
-  private func scanBanners() {
-    guard !bannerScanInFlight else { return }
-    bannerScanInFlight = true
-    workQueue.async { [weak self] in
-      guard let self else { return }
-      let hits = self.bannerReader.scan()
-      DispatchQueue.main.async {
-        self.bannerScanInFlight = false
-        guard self.started else { return }
-        self.bannerHandles = Dictionary(hits.map { ($0.banner.app.bundleId, $0.handles) }, uniquingKeysWith: { _, new in new })
-        let banners = hits.map(\.banner)
-        if banners != self.world.banners {
-          self.world.banners = banners
-          self.pump()
-        }
-      }
-    }
+  private func pollAudio() {
+    guard started else { return }
+    audio.poll()
+    if audio.presence() != world.audio { audioChanged() }
   }
 
-  /// Reads the windows of every call app that could be in a call: it has audio
-  /// running, or it is the front app.
+  /// Reads what the windows and tabs of every call app with audio running say.
   private func readWindows() {
-    guard started, CallAccessibility.isTrusted, !windowReadInFlight else { return }
+    guard started, !windowReadInFlight else { return }
+    // Without Accessibility a native app's windows can't be read, but a browser's tabs come
+    // from the browser itself (Automation), so browsers are still looked at.
+    let trusted = CallAccessibility.isTrusted
     var targets: [String: CallApp] = [:]
-    for (key, presence) in world.audio { targets[key] = presence.app }
-    if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-      let app = CallAppCatalog.app(withBundleId: front), app.kind == .native
-    {
-      targets[front] = app
-    }
+    for (key, presence) in world.audio where trusted || presence.app.kind == .browser { targets[key] = presence.app }
     guard !targets.isEmpty else {
       if !world.windows.isEmpty {
         world.windows = [:]
@@ -133,13 +108,16 @@ final class CallActivityAdapter {
       }
       return
     }
+    // Asking a browser for its tabs costs it a moment, so only when it could be in a call: its
+    // microphone is on, or a call is already being followed in it. Music in a tab is not that.
+    let tabReaders = Set(targets.keys.filter { world.audio[$0]?.input == true || tracker.hasSession(forApp: $0) })
     windowReadInFlight = true
     let snapshot = targets
     workQueue.async { [weak self] in
       var infos: [String: CallWorld.WindowInfo] = [:]
       for (key, app) in snapshot {
         guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: key).first,
-          let info = CallWindowReader.info(for: app, pid: running.processIdentifier)
+          let info = CallWindowReader.info(for: app, pid: running.processIdentifier, readTabs: tabReaders.contains(key))
         else { continue }
         infos[key] = info
       }
@@ -176,7 +154,7 @@ final class CallActivityAdapter {
         clockTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in self?.pump() }
       }
     }
-    // Window text is re-read while a call app has audio or a call is live.
+    // Window and tab titles are re-read while a call app has audio or a call is live.
     let wantsWindows = !world.audio.isEmpty || tracker.hasSessions
     if wantsWindows, windowTimer == nil {
       windowTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.readWindows() }
@@ -223,21 +201,6 @@ final class CallActivityAdapter {
     switch action {
     case .open:
       completion(openApp(live.app, title: live.title))
-    case .accept, .decline:
-      guard let handles = bannerHandles[live.app.bundleId] else { return completion(false) }
-      let wanted = handles.first { action == .accept ? CallBannerParser.isAccept($0.rawName) : CallBannerParser.isDecline($0.rawName) }
-      guard let handle = wanted else { return completion(false) }
-      workQueue.async { [weak self] in
-        let pressed = CallBannerReader.press(handle)
-        DispatchQueue.main.async {
-          if pressed { self?.tracker.markPressed(id: id, action: action, now: Date()) }
-          completion(pressed)
-        }
-      }
-    case .leave:
-      // No app exposes a leave button we can press reliably; never listed in
-      // `actions`, so the pill never offers it.
-      completion(false)
     }
   }
 
@@ -246,7 +209,10 @@ final class CallActivityAdapter {
     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleId).first {
       let pid = running.processIdentifier
       running.activate(options: [.activateAllWindows])
-      workQueue.async { CallWindowReader.raiseCallWindow(pid: pid, matching: title, serviceName: serviceName) }
+      workQueue.async {
+        if app.kind == .browser, BrowserTabs.reveal(bundleId: app.bundleId, matching: title ?? serviceName) { return }
+        CallWindowReader.raiseCallWindow(pid: pid, matching: title, serviceName: serviceName)
+      }
       return true
     }
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleId) else { return false }
