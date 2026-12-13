@@ -8,6 +8,7 @@ import '../shell/motion.dart';
 import '../shell/motion_widgets.dart';
 import 'battery_activity.dart' show batteryCriticalPercent, batteryLowPercent, batteryStatusLine;
 import 'battery_provider.dart';
+import 'call_layouts.dart';
 import 'bluetooth_battery_provider.dart';
 import 'clock_awareness_provider.dart';
 import 'dashboard_deck.dart';
@@ -331,8 +332,12 @@ class _TaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = layout.primary!;
     final hasRight = layout.chips.isNotEmpty || layout.moreCount > 0;
+    // A call's row is drawn 8 in from each side, a little wider than the 12 the
+    // other tasks use: the slot gets those 8 extra points.
+    final isCall = primary is CallTask;
+    final slotWidth = layout.primaryWidth + (isCall ? 8 : 0);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: EdgeInsets.symmetric(horizontal: isCall ? CallLayouts.collapsedInset : 12),
       child: Row(
         children: [
           Expanded(
@@ -340,7 +345,7 @@ class _TaskRow extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: SizedBox(
-                  width: layout.primaryWidth,
+                  width: slotWidth,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 180),
                     transitionBuilder: (child, animation) => FadeTransition(
@@ -354,7 +359,7 @@ class _TaskRow extends StatelessWidget {
                         Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
                     child: KeyedSubtree(
                       key: ValueKey(primary.id),
-                      child: buildCollapsedPrimary(primary, layout.primaryWidth),
+                      child: buildCollapsedPrimary(primary, slotWidth),
                     ),
                   ),
                 ),

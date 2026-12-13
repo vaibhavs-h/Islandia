@@ -1,13 +1,15 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
-import '../shell/motion.dart';
-import '../shell/motion_widgets.dart';
+import 'call_motion.dart';
+import 'call_layouts.dart';
+import 'call_pill_parts.dart';
+import 'call_pill_tokens.dart';
 import 'call_provider.dart';
 import 'dashboard_tokens.dart';
 import 'duration_format.dart';
+
+export 'call_pill_parts.dart' show CallAppMark, CallBrand;
 
 /// The id every call pill registers under. There is only ever one call surface;
 /// a second call replaces the first inside it (see [_CallSwitcher]).
@@ -16,101 +18,29 @@ const String callActivityId = 'call';
 /// Colours the call pills add to the dashboard's tokens.
 abstract final class CallColors {
   static const Color green = DashColors.charging; // #30D158
-  static const Color sky = DashColors.download; // #38BDF8
-  static const Color amber = DashColors.warning; // #FF9F0A
-  static const Color red = DashColors.critical; // #FF5E57
-
-  /// The pill's own fill and edge for a missed or declined call: the same near
-  /// black red as a ringing timer.
-  static const Color missedSurface = Color(0xFF150A0A);
-  static const Color missedEdge = Color(0xFFFF453A);
-
-  /// The dark red a finished call's glyph sits in.
-  static const Color endedDisc = Color(0xFF3A1E1D);
-
-  static const Color accept = Color(0xFF30D158);
-  static const Color acceptHover = Color(0xFF3EE066);
-  static const Color decline = Color(0xFFFF453A);
-  static const Color declineHover = Color(0xFFFF5F55);
-  static const Color leave = Color(0xFF2A1214);
-  static const Color leaveHover = Color(0xFF3A191C);
-
-  /// The monogram disc, lit from the top left.
-  static const Color monogramLight = Color(0xFF55595F);
-  static const Color monogramDark = Color(0xFF2B2C30);
-}
-
-/// How an app shows on a call pill: a small coloured tile with a glyph, the way
-/// the designs draw FaceTime, Zoom, Meet, Teams, Discord and Slack. Anything
-/// else falls back to the app's own icon (native sends it) or a plain phone.
-class CallBrand {
-  const CallBrand({required this.tile, required this.glyph, required this.glyphColor, this.circular = false});
-
-  final Color tile;
-  final IconData glyph;
-  final Color glyphColor;
-
-  /// WhatsApp's mark is a circle; the others are rounded squares.
-  final bool circular;
-
-  /// A white tile cannot be a solid disc behind a white glyph; it sits on a
-  /// dark disc with its glyph in colour instead.
-  bool get onLight => tile == Colors.white;
-
-  static const Map<String, CallBrand> _known = {
-    'facetime': CallBrand(tile: Color(0xFF30D158), glyph: Icons.videocam_rounded, glyphColor: Colors.white),
-    'whatsapp': CallBrand(tile: Color(0xFF25D366), glyph: Icons.call_rounded, glyphColor: Colors.white, circular: true),
-    'zoom': CallBrand(tile: Color(0xFF0A84FF), glyph: Icons.videocam_rounded, glyphColor: Colors.white),
-    'teams': CallBrand(tile: Colors.white, glyph: Icons.groups_rounded, glyphColor: Color(0xFF5059C9)),
-    'discord': CallBrand(tile: Color(0xFF5865F2), glyph: Icons.headset_mic_rounded, glyphColor: Colors.white),
-    'slack': CallBrand(tile: Colors.white, glyph: Icons.tag_rounded, glyphColor: Color(0xFF611F69)),
-    'meet': CallBrand(tile: Colors.white, glyph: Icons.videocam_rounded, glyphColor: Color(0xFF00832D)),
-    'telegram': CallBrand(tile: Color(0xFF2AABEE), glyph: Icons.send_rounded, glyphColor: Colors.white),
-    'skype': CallBrand(tile: Color(0xFF00AFF0), glyph: Icons.call_rounded, glyphColor: Colors.white),
-    'webex': CallBrand(tile: Color(0xFF07C160), glyph: Icons.videocam_rounded, glyphColor: Colors.white),
-    'signal': CallBrand(tile: Color(0xFF3A76F0), glyph: Icons.chat_bubble_rounded, glyphColor: Colors.white),
-  };
-
-  /// The brand for an app or service name ("Google Meet", "Microsoft Teams"),
-  /// or null when it is not one the designs draw.
-  static CallBrand? of(String appName) {
-    final name = appName.toLowerCase();
-    for (final entry in _known.entries) {
-      if (name.contains(entry.key)) return entry.value;
-    }
-    return null;
-  }
 }
 
 /// Called when a button on the pill is pressed.
 typedef CallActionHandler = void Function(CallEvent event, CallAction action);
 
-/// How long "Connected" (the check) shows before the pill moves on to the
-/// running length.
-const Duration callConnectedBeat = Duration(milliseconds: 1100);
-
-/// A call or meeting on the pill. [window] is how long it stays before handing
-/// back (null: until it ends, as an incoming call does). [length] is how long
-/// the call lasted, for the ended state.
-Activity buildCallActivity(CallEvent event, {Duration? window, Duration? length, required CallActionHandler onAction}) {
-  final missed = event.state == CallState.missed || event.state == CallState.declined;
+/// A call or meeting on the pill: joining, or just ended. [window] is how long it stays before
+/// handing back. [length] is how long the call lasted, for the ended state.
+Activity buildCallActivity(
+  CallEvent event, {
+  required Duration window,
+  Duration? length,
+  required CallActionHandler onAction,
+}) {
   return Activity(
     id: callActivityId,
     priority: ActivityPriority.call,
     autoDismissAfter: window,
-    holdCue: window != null && !event.state.isExit,
-    holdsExpanded: event.state.isRinging,
-    // The collapsed pill itself turns red; expanded, the pill stays black and
-    // its card carries the red.
-    surface: missed
-        ? const ActivitySurface(
-            background: CallColors.missedSurface,
-            edge: CallColors.missedEdge,
-            edgeCollapsed: 0.9,
-            edgeExpanded: 0,
-            expandedBackground: Colors.black,
-          )
-        : null,
+    // The joined pill counts down its last 2 s; a Call ended pill that arrives on its own (2.5 s) its
+    // last 1.5 s. The 0.9 s beat of a call ending under its own pill is too short to count.
+    holdCue: !event.state.isExit || window > const Duration(seconds: 1),
+    holdCueStyle: event.state.isExit
+        ? HoldCueStyle.call.withSpan(CallMotion.endedHairlineSpan)
+        : HoldCueStyle.call.withSpan(CallMotion.hairlineSpan),
     collapsedBuilder: (context, state) => CallPill(event: event, length: length, expanded: false, onAction: onAction),
     expandedBuilder: (context, state) => CallPill(event: event, length: length, expanded: true, onAction: onAction),
   );
@@ -127,104 +57,50 @@ class CallCopy {
 
   bool get hasApp => event.appName.trim().isNotEmpty;
   bool get hasTitle => (event.title ?? '').trim().isNotEmpty;
-  CallBrand? get brand => hasApp ? CallBrand.of(event.appName) : null;
+  String get _app => event.appName.trim();
 
-  /// A call in progress is a meeting or a call with no person to show: its
-  /// face is the app, not initials.
-  bool get isMeeting => state == CallState.waiting || state == CallState.connected || state == CallState.inCall;
-
-  /// Line 1: who or what, falling back to the app and then to a generic line.
+  /// Line 1 while the call is going on: the meeting's title, falling back to the app and then
+  /// to a generic line.
   String get name {
     if (hasTitle) return event.title!.trim();
-    if (hasApp) return event.appName.trim();
+    if (hasApp) return _app;
     return 'Call in progress';
   }
 
-  /// The app as line 2 names it: "FaceTime Audio", "Slack Huddle", "Zoom". Null
-  /// when line 1 already is the app.
-  String? get source {
-    if (!hasApp || !hasTitle || state == CallState.ended) return null;
-    return sourceLabel;
-  }
-
-  String get sourceLabel {
-    final app = event.appName.trim();
-    final lower = app.toLowerCase();
-    if (lower == 'facetime') return event.isVideo ? 'FaceTime Video' : 'FaceTime Audio';
-    if (lower == 'slack') return 'Slack Huddle';
-    return app;
+  /// Line 1 of a call that ended: the same, but a call nobody knows anything about is just "Call".
+  String get endedName {
+    if (hasTitle) return event.title!.trim();
+    if (hasApp) return _app;
+    return 'Call';
   }
 
   String get kind => event.isVideo ? 'Video' : 'Voice';
 
-  /// The status words, without their colour.
-  String get status => switch (state) {
-    CallState.incoming => event.isVideo ? 'Incoming video' : 'Incoming call',
-    CallState.outgoing => 'Calling…',
-    CallState.waiting => 'Waiting for host to admit you',
-    CallState.connected => 'Connected',
-    CallState.inCall => hasApp || hasTitle ? kind : 'Active call',
-    CallState.ended => 'Call ended',
-    CallState.missed => 'Missed call',
-    CallState.declined => 'Declined',
-  };
+  /// What the Open button names for a screen reader.
+  String get openLabel => hasApp ? _app : 'call';
 
-  Color get accent => switch (state) {
-    CallState.incoming || CallState.connected || CallState.inCall => CallColors.green,
-    CallState.outgoing => CallColors.sky,
-    CallState.waiting => CallColors.amber,
-    CallState.missed || CallState.declined => CallColors.red,
-    CallState.ended => DashColors.textSecondary,
-  };
-
-  /// The ring's colour is the state's: green ringing in, sky calling out,
-  /// amber waiting, green once connected.
-  Color get ringColor => switch (state) {
-    CallState.outgoing => CallColors.sky,
-    CallState.waiting => CallColors.amber,
-    _ => CallColors.green,
-  };
-
-  /// The faint wash on the expanded card: its colour, where it is lit from and
-  /// how strongly. Only some states have one.
-  ({Color color, Alignment from, double alpha})? get wash => switch (state) {
-    CallState.incoming when !event.isVideo && event.can(CallAction.accept) && event.can(CallAction.decline) => (
-      color: CallColors.green,
-      from: const Alignment(0.55, -1.1),
-      alpha: 0.14,
-    ),
-    CallState.waiting => (color: CallColors.amber, from: const Alignment(-0.7, 0.0), alpha: 0.09),
-    CallState.connected => (color: CallColors.green, from: const Alignment(-0.7, 0.0), alpha: 0.12),
-    _ => null,
-  };
-
-  IconData get glyph => switch (state) {
-    CallState.ended || CallState.missed || CallState.declined => Icons.call_end_rounded,
-    _ => event.isVideo ? Icons.videocam_rounded : Icons.call_rounded,
-  };
-
-  /// "MM:SS" since the call connected; null when that is not known.
-  String? duration(DateTime now) {
-    final since = event.connectedAt;
-    if (since == null) return null;
-    final d = now.difference(since);
-    return formatDuration(d.isNegative ? Duration.zero : d);
+  /// Line 2. A titled call names its app and what kind of call it is ("Google Meet · Video"); a
+  /// call with no title (Discord) has the app as line 1 and says "Voice · Live"; a call nobody
+  /// knows anything about says "Active call · Voice". Once over, the last words are "Call ended".
+  String get subtitle {
+    if (state == CallState.ended) {
+      if (hasTitle) return hasApp ? '$_app · Call ended' : 'Call ended';
+      if (hasApp) return '$kind · Call ended';
+      return 'Call ended';
+    }
+    if (hasTitle) return hasApp ? '$_app · $kind' : kind;
+    if (hasApp) return '$kind · Live';
+    return 'Active call · $kind';
   }
 
   String? get lengthText => length == null ? null : formatDuration(length!);
 
   String get semantics {
-    final who = hasTitle ? event.title!.trim() : (hasApp ? event.appName.trim() : 'a call');
-    final via = hasApp ? ' on ${event.appName.trim()}' : '';
+    final who = hasTitle ? event.title!.trim() : (hasApp ? _app : 'a call');
+    final via = hasApp ? ' on $_app' : '';
     return switch (state) {
-      CallState.incoming => 'Incoming ${event.isVideo ? 'video' : 'voice'} call from $who$via. Press to open.',
-      CallState.outgoing => 'Calling $who$via.',
-      CallState.waiting => '$who$via. Waiting for host to admit you.',
-      CallState.connected => 'Connected to $who$via.',
       CallState.inCall => hasTitle || hasApp ? 'In a ${kind.toLowerCase()} call, $who$via.' : 'Call in progress.',
       CallState.ended => 'Call ended${lengthText == null ? '' : ', $lengthText'}.',
-      CallState.missed => 'Missed call from $who$via.',
-      CallState.declined => 'Declined call from $who$via.',
     };
   }
 }
@@ -310,1375 +186,419 @@ class _CallBody extends StatefulWidget {
 }
 
 class _CallBodyState extends State<_CallBody> with TickerProviderStateMixin {
-  /// The ringing ripple, the glyph's tilt and the calling dots: one loop that
-  /// only runs while the call is actually ringing.
-  late final AnimationController _ring = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
-
-  /// The waiting room's slow breathing.
-  late final AnimationController _breath = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  );
-
-  /// The arrival: the face pops in, then the buttons rise.
+  /// Arrival clock: the joined stagger is 300 ms; a pill that arrives already ended also brings in
+  /// its handset and "Ended" (to 330 ms). Reduce Motion: everything together in 150 ms.
   late final AnimationController _arrive = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 360),
+    duration: Duration(milliseconds: widget.event.state.isExit ? 340 : CallMotion.staggerMs),
   );
 
-  Timer? _tick;
-  final DateTime _createdAt = DateTime.now();
+  /// How ended the look is: 0 while the call is going, 1 once it has ended. A pill whose call ends
+  /// while it is on screen runs this 0 -> 1 in place (motion spec #09/#11/#13).
+  late final AnimationController _end = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: CallMotion.endMs),
+    value: widget.event.state.isExit ? 1 : 0,
+  );
+
+  /// Reduce Motion: a 160 ms fade into the ended look instead of the choreography.
+  late final AnimationController _reducedFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: CallMotion.endReducedMs),
+    value: 1,
+  );
+
   bool _reduce = false;
-
-  CallState get _state => widget.event.state;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncLoops();
-    _syncTick();
-  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (_reduce) {
-      _arrive.value = 1;
-    } else if (!_arrive.isAnimating && _arrive.value == 0) {
-      _arrive.forward();
-    }
-    _syncLoops();
+    if (_reduce) _arrive.duration = const Duration(milliseconds: CallMotion.reducedMs);
+    if (!_arrive.isAnimating && _arrive.value == 0) _arrive.forward();
   }
 
   @override
   void didUpdateWidget(covariant _CallBody old) {
     super.didUpdateWidget(old);
-    _syncLoops();
-    _syncTick();
-  }
-
-  void _syncLoops() {
-    final ringing = !_reduce && (_state == CallState.incoming || _state == CallState.outgoing);
-    if (ringing && !_ring.isAnimating) {
-      _ring.repeat();
-    } else if (!ringing && _ring.isAnimating) {
-      _ring.stop();
-    }
-    final waiting = !_reduce && _state == CallState.waiting;
-    if (waiting && !_breath.isAnimating) {
-      _breath.repeat(reverse: true);
-    } else if (!waiting && _breath.isAnimating) {
-      _breath.stop();
-    }
-  }
-
-  /// Only a call in progress has anything that changes with time: the running
-  /// length, and "Connected" giving way to it.
-  void _syncTick() {
-    final needs = _state == CallState.connected || _state == CallState.inCall;
-    if (needs && _tick == null) {
-      _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (mounted) setState(() {});
-      });
-    } else if (!needs) {
-      _tick?.cancel();
-      _tick = null;
+    final wasEnded = old.event.state.isExit;
+    if (!wasEnded && widget.event.state.isExit) {
+      if (_reduce) {
+        _end.value = 1;
+        _reducedFade.forward(from: 0.35);
+      } else {
+        _end.forward(from: 0);
+      }
     }
   }
 
   @override
   void dispose() {
-    _tick?.cancel();
-    _ring.dispose();
-    _breath.dispose();
     _arrive.dispose();
+    _end.dispose();
+    _reducedFade.dispose();
     super.dispose();
   }
 
-  /// "Connected" and its check hold for a beat, then the call just runs.
-  bool get _showingConnectedBeat {
-    if (_state != CallState.connected) return false;
-    final since = widget.event.connectedAt ?? _createdAt;
-    return DateTime.now().difference(since) < callConnectedBeat;
+  bool get _ended => _end.value > 0;
+
+  // ── the clocks ─────────────────────────────────────────────────────────────────────────────────
+
+  double get _arriveMs => _arrive.value * _arrive.duration!.inMilliseconds;
+  double get _endMs => _end.value * CallMotion.endMs;
+
+  /// 0..1 progress of an arrival part (it starts [start] ms in and lasts [ms]).
+  double _arrival(int start, int ms) {
+    if (_arrive.value >= 1) return 1;
+    if (_reduce) return (_arriveMs / CallMotion.reducedMs).clamp(0.0, 1.0);
+    return ((_arriveMs - start) / ms).clamp(0.0, 1.0);
+  }
+
+  /// 0..1 progress of a part of the going-to-ended morph, eased by [curve].
+  double _morph(int start, int ms, [Curve curve = Curves.linear]) {
+    if (_end.value >= 1) return 1;
+    if (_end.value <= 0) return 0;
+    if (_reduce) return 1;
+    return curve.transform(((_endMs - start) / ms).clamp(0.0, 1.0));
+  }
+
+  /// One part of the arrival: it fades in, moves by [dy], and grows from [scaleFrom] (or draws in
+  /// along x from [scaleXFrom]).
+  Widget _in(
+    Widget child, {
+    required int start,
+    required int ms,
+    double dy = 0,
+    double scaleFrom = 1,
+    Curve scaleCurve = kCurveExpand,
+    double scaleXFrom = 1,
+    Alignment alignment = Alignment.center,
+  }) {
+    if (_arrive.value >= 1) return child;
+    final p = _arrival(start, ms);
+    final move = _reduce ? 1.0 : kCurveExpand.transform(p);
+    var out = child;
+    final scale = _reduce ? 1.0 : scaleFrom + (1 - scaleFrom) * scaleCurve.transform(p);
+    if (scale != 1) out = Transform.scale(scale: scale, alignment: alignment, child: out);
+    if (scaleXFrom != 1 && !_reduce) {
+      out = Transform.scale(scaleX: scaleXFrom + (1 - scaleXFrom) * move, alignment: Alignment.centerLeft, child: out);
+    }
+    if (dy != 0 && !_reduce) out = Transform.translate(offset: Offset(0, dy * (1 - move)), child: out);
+    return Opacity(opacity: Curves.easeOutCubic.transform(p), child: out);
   }
 
   @override
   Widget build(BuildContext context) {
     final copy = CallCopy(widget.event, length: widget.length);
-    final body = widget.expanded ? _buildExpanded(copy) : _buildCollapsed(copy);
-    return Semantics(label: copy.semantics, excludeSemantics: true, liveRegion: true, child: body);
+    return Semantics(
+      label: copy.semantics,
+      excludeSemantics: true,
+      liveRegion: true,
+      child: FadeTransition(
+        opacity: _reducedFade,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_arrive, _end]),
+          builder: (context, _) => widget.expanded ? _buildExpanded(copy) : _buildCollapsed(copy),
+        ),
+      ),
+    );
   }
 
-  // ── collapsed (253 × 41) ───────────────────────────────────────────────────
-  static TextStyle _name(double size, FontWeight weight, [Color color = Colors.white]) =>
-      TextStyle(color: color, fontSize: size, fontWeight: weight, letterSpacing: -0.1, height: 1.2);
+  Widget _mark(Rect rect, double dimT, {int start = CallMotion.markStart, int ms = CallMotion.markMs, bool circular = false}) {
+    final mark = Opacity(
+      opacity: 1 - (1 - CallPillTokens.endedMarkOpacity) * dimT,
+      child: CallMarkSquircle(event: widget.event, size: rect.width, circular: circular),
+    );
+    return Positioned.fromRect(
+      rect: rect,
+      child: _in(mark, start: start, ms: ms, dy: -4, scaleFrom: 0.84, scaleCurve: kCurvePop),
+    );
+  }
 
+  /// The live event's copy, for the words that fade out as the call ends.
+  CallCopy get _liveCopy => CallCopy(
+    CallEvent(
+      id: widget.event.id,
+      state: CallState.inCall,
+      appName: widget.event.appName,
+      appId: widget.event.appId,
+      title: widget.event.title,
+      isVideo: widget.event.isVideo,
+      connectedAt: widget.event.connectedAt,
+      icon: widget.event.icon,
+      actions: widget.event.actions,
+    ),
+  );
+
+  // ── collapsed (253 × 41): a 237 wide content box, 8 in from each side ─────────────────────────
   Widget _buildCollapsed(CallCopy copy) {
-    final state = _state;
-    final beat = _showingConnectedBeat;
+    final event = widget.event;
+    final width = CallPillTokens.collapsedPill.width - 2 * CallLayouts.collapsedInset;
+    final live = CallLayouts.collapsed(width);
+    final over = CallLayouts.collapsed(width, ended: true);
 
-    final Widget text;
-    switch (state) {
-      case CallState.outgoing:
-        text = _twoLine(
-          Text(copy.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _name(11.5, FontWeight.w600)),
-          _Ellipsis(base: 'Calling', loop: _ring, color: CallColors.sky),
-        );
-      case CallState.ended:
-        text = _twoLine(
-          Text(
-            copy.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _name(11.5, FontWeight.w600, const Color(0xFFE5E5EA)),
-          ),
-          Text(
-            copy.lengthText == null ? 'Ended' : 'Ended · ${copy.lengthText}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: DashColors.textMuted,
-              fontSize: 10.5,
-              fontFeatures: [FontFeature.tabularFigures()],
+    final dimT = _morph(0, CallMotion.endMarkMs, kCurveBreath);
+    final titleT = _morph(0, CallMotion.endTitleMs, kCurveBreath);
+    final durationT = _morph(0, CallMotion.endDurationMs, kCurveBreath);
+    final dotT = _morph(0, CallMotion.endDotMs, kCurveCollapse);
+    final glyphT = _morph(CallMotion.endedCollapsedGlyphStart, CallMotion.endedCollapsedGlyphMs, kCurveExpand);
+    final titleRect = Rect.lerp(live.title.rect, over.title.rect, titleT)!;
+    final title = CallText(
+      rect: titleRect,
+      size: live.title.size,
+      weight: live.title.weight,
+      letterSpacing: live.title.letterSpacing,
+    );
+    // A pill that arrives already ended brings its handset in with the arrival; one that was live
+    // brings it in as the call ends.
+    final glyph = _arrival(CallMotion.endedFreshGlyphStart, CallMotion.endedFreshGlyphMs) * glyphT;
+    final showLength = !_ended || widget.length != null;
+
+    Widget row(Widget child) => _in(child, start: CallMotion.collapsedRowStart, ms: CallMotion.collapsedRowMs, dy: -6);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: CallLayouts.collapsedInset),
+      child: Stack(
+        children: [
+          _mark(live.mark, dimT, start: CallMotion.collapsedMarkStart, ms: CallMotion.collapsedMarkMs, circular: true),
+          Positioned.fromRect(
+            rect: title.rect,
+            child: row(
+              callTextBox(
+                title,
+                _end.value >= 1 ? copy.endedName : copy.name,
+                Color.lerp(CallPillTokens.textPrimary, CallPillTokens.endedTitle, titleT)!,
+              ),
             ),
           ),
-        );
-      case CallState.missed:
-      case CallState.declined:
-        text = _twoLine(
-          Text(copy.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _name(11.5, FontWeight.w600)),
-          Text(
-            state == CallState.missed ? 'Missed' : 'Declined',
-            maxLines: 1,
-            style: const TextStyle(color: CallColors.red, fontSize: 10.5, fontWeight: FontWeight.w500),
+          // The live dot, then the handset it turns into, then the length: packed against the right
+          // edge. An ended call whose length nobody knows shows none (nothing to count or freeze).
+          callCollapsedTail(
+            leadSlot: _ended ? 16.4 : 10.6,
+            lead: _ended
+                ? Opacity(
+                    opacity: glyph,
+                    child: Transform.translate(
+                      offset: Offset(0, -4 * (1 - glyph)),
+                      child: const Icon(Icons.phone, size: 11, color: CallPillTokens.endedHandset),
+                    ),
+                  )
+                : (_end.value < 1
+                      ? Opacity(
+                          opacity: 1 - dotT,
+                          child: Transform.scale(scale: 1 - 0.5 * dotT, child: LiveDot(size: live.dot!.width)),
+                        )
+                      : null),
+            duration: row(
+              showLength
+                  ? callDurationBox(
+                      live.duration!,
+                      since: event.connectedAt,
+                      fixed: _ended ? widget.length : (event.connectedAt == null ? Duration.zero : null),
+                      color: Color.lerp(CallPillTokens.textPrimary, CallPillTokens.endedDuration, durationT),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ),
-        );
-      case CallState.incoming:
-        final plain = !copy.hasTitle;
-        text = Text(
-          plain && copy.hasApp ? '${copy.name} · Incoming call' : copy.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: plain ? _name(12, FontWeight.w500) : _name(12.5, FontWeight.w600),
-        );
-      case CallState.waiting:
-      case CallState.connected:
-      case CallState.inCall:
-        final unknown = !copy.hasTitle && !copy.hasApp;
-        text = Text(
-          copy.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: unknown ? _name(12, FontWeight.w500) : _name(12, FontWeight.w600),
-        );
-    }
-
-    // A call that just ended, was missed or declined is a single centred group.
-    if (state.isExit) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _collapsedFace(copy, beat),
-              const SizedBox(width: 6),
-              Flexible(child: text),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final trailing = _collapsedTrailing(copy, beat);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-      child: Row(
-        children: [
-          _collapsedFace(copy, beat),
-          const SizedBox(width: 6),
-          Expanded(child: text),
-          if (trailing != null) ...[const SizedBox(width: 8), trailing],
         ],
       ),
     );
   }
 
-  Widget _twoLine(Widget line1, Widget line2) =>
-      Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [line1, line2]);
-
-  /// The 28 pt slot on the left: a ring round the face while it rings or waits,
-  /// a solid disc once connected, a dim one once over.
-  Widget _collapsedFace(CallCopy copy, bool beat) {
-    final state = _state;
-    final event = widget.event;
-    const slot = 30.0;
-
-    Widget face;
-    Color? ring;
-    switch (state) {
-      case CallState.incoming:
-      case CallState.outgoing:
-        ring = copy.ringColor;
-        face = _PersonFace(event: event, copy: copy, size: 22, collapsed: true);
-      case CallState.waiting:
-        ring = copy.ringColor;
-        face = _BrandDisc(size: 22, event: event, copy: copy, collapsed: true, dark: const Color(0xFF18181A));
-      case CallState.connected:
-      case CallState.inCall:
-        if (beat) {
-          face = const CheckPop(size: 24, circleColor: CallColors.green, checkColor: Colors.white);
-        } else if (!copy.hasApp && !copy.hasTitle) {
-          face = const Icon(Icons.call_rounded, size: 17, color: CallColors.green);
-        } else {
-          face = _LiveFace(size: 25, icon: copy.glyph, event: event, copy: copy);
-        }
-      case CallState.ended:
-      case CallState.missed:
-      case CallState.declined:
-        final missed = state != CallState.ended;
-        face = Container(
-          width: 24,
-          height: 24,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: missed ? const Color(0xFF381414) : const Color(0xFF2A1414),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(Icons.call_end_rounded, size: 13, color: missed ? CallColors.red : const Color(0xFFC94038)),
-        );
-    }
-
-    return _ArriveHero(
-      animation: _arrive,
-      child: SizedBox(
-        width: slot,
-        height: slot,
-        child: Stack(
-          clipBehavior: Clip.none,
-          alignment: Alignment.center,
-          children: [
-            if (ring != null)
-              Positioned.fill(
-                child: _Ring(
-                  state: state,
-                  color: ring,
-                  loop: _ring,
-                  breath: _breath,
-                  reduce: _reduce,
-                  width: state == CallState.waiting ? 2.0 : 1.5,
-                  glow: true,
-                  // Ripples stay inside the 41 pt pill.
-                  maxRipple: 34 / slot,
-                ),
-              ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: KeyedSubtree(key: ValueKey('${state.name}/$beat'), child: face),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget? _collapsedTrailing(CallCopy copy, bool beat) {
-    final now = DateTime.now();
-    final unknown = !copy.hasTitle && !copy.hasApp;
-    final timeColor = unknown ? DashColors.textMuted : const Color(0xFF98989D);
-    switch (_state) {
-      case CallState.incoming:
-        final video = widget.event.isVideo;
-        return _GlyphDot(
-          icon: video ? Icons.videocam_rounded : Icons.call_rounded,
-          color: CallColors.green,
-          loop: _ring,
-          tilt: !video,
-          nod: video,
-        );
-      case CallState.outgoing:
-        return _GlyphDot(
-          icon: widget.event.isVideo ? Icons.videocam_rounded : Icons.call_rounded,
-          color: CallColors.sky,
-        );
-      case CallState.waiting:
-        return const _TrailingText('Waiting', color: CallColors.amber, key: ValueKey('waiting'));
-      case CallState.connected:
-        if (beat) return const _TrailingText('Connected', color: CallColors.green, key: ValueKey('connected'));
-        return _TrailingText(copy.duration(now) ?? '', color: timeColor, time: true, key: const ValueKey('time'));
-      case CallState.inCall:
-        return _TrailingText(copy.duration(now) ?? '', color: timeColor, time: true, key: const ValueKey('time'));
-      case CallState.ended:
-      case CallState.missed:
-      case CallState.declined:
-        return null;
-    }
-  }
-
-  // ── expanded (360 × 136: a 348 × 124 card inside the 6 pt margin) ──────────
+  // ── expanded (360 × 136: a 348 × 124 card inside the 6 pt margin) ──────────────────────────────
   Widget _buildExpanded(CallCopy copy) {
-    return _state.isExit ? _buildExit(copy) : _buildTwoRow(copy);
-  }
+    final event = widget.event;
+    final live = CallLayouts.joinedExpanded;
+    final over = CallLayouts.endedExpanded;
+    final video = event.isVideo;
 
-  /// The wash that lights the card in the state's colour.
-  Widget _wash(({Color color, Alignment from, double alpha}) wash) {
-    return Positioned.fill(
-      child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: RadialGradient(
-              center: wash.from,
-              radius: 1.0,
-              colors: [
-                wash.color.withValues(alpha: wash.alpha),
-                wash.color.withValues(alpha: 0),
-              ],
-            ),
-          ),
-        ),
-      ),
+    // The going-to-ended morph (all 0 on a live pill, all 1 on an ended one).
+    final dimT = _morph(0, CallMotion.endMarkMs, kCurveBreath);
+    final titleT = _morph(0, CallMotion.endTitleMs, kCurveBreath);
+    final durationT = _morph(0, CallMotion.endDurationMs, kCurveBreath);
+    final subtitleT = _morph(0, CallMotion.endSubtitleMs, Curves.easeInOut);
+    final dotT = _morph(0, CallMotion.endDotMs, kCurveCollapse);
+    final openT = _morph(0, CallMotion.endOpenMs, kCurveCollapse);
+    final settleT = _morph(0, CallMotion.endSettleMs, kCurveSettle);
+    final glyphT = _morph(CallMotion.endedGlyphStart, CallMotion.endedGlyphMs, kCurveExpand);
+
+    // A pill that arrives already ended brings its handset and "Ended" in with the arrival.
+    final handset = _arrival(CallMotion.endedFreshGlyphStart, CallMotion.endedFreshGlyphMs) * glyphT;
+    final label = _arrival(CallMotion.endedFreshLabelStart, CallMotion.endedFreshLabelMs) * glyphT;
+
+    final titleColor = Color.lerp(CallPillTokens.textPrimary, CallPillTokens.endedTitle, titleT)!;
+    final durationRect = Rect.lerp(live.duration!.rect, over.duration!.rect, settleT)!;
+    final duration = CallText(
+      rect: durationRect,
+      size: live.duration!.size,
+      weight: live.duration!.weight,
+      letterSpacing: live.duration!.letterSpacing,
     );
-  }
+    final liveSub = _liveCopy.subtitle;
+    final overSub = copy.state == CallState.ended ? copy.subtitle : CallCopy(event, length: widget.length).subtitle;
 
-  /// Who and what on top (a 44 pt face), the button row underneath. A 348 × 124
-  /// card inside the pill's 6 pt margin, 14 pt of padding all round.
-  Widget _buildTwoRow(CallCopy copy) {
-    final wash = copy.wash;
     return Padding(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(CallPillTokens.pillMargin),
       child: DashSurface(
-        radius: BorderRadius.circular(18),
+        radius: BorderRadius.circular(CallPillTokens.rCard),
         child: SizedBox.expand(
           child: Stack(
             children: [
-              ?(wash == null ? null : _wash(wash)),
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 44,
-                      child: Row(
-                        children: [
-                          _expandedFace(copy),
-                          const SizedBox(width: 12),
-                          Expanded(child: _expandedText(copy)),
-                        ],
+              _mark(live.mark, dimT),
+              Positioned.fromRect(
+                rect: live.title.rect,
+                child: _in(
+                  callTextBox(live.title, _end.value >= 1 ? copy.endedName : copy.name, titleColor),
+                  start: CallMotion.titleStart,
+                  ms: CallMotion.titleMs,
+                  dy: -4,
+                ),
+              ),
+              Positioned.fromRect(
+                rect: live.subtitle!.rect,
+                child: _in(
+                  Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      // The going-on words fade out as the ended ones fade in, in the same place.
+                      if (_end.value < 1)
+                        Opacity(
+                          opacity: 1 - subtitleT,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: callTextBox(live.subtitle!, liveSub, CallPillTokens.textSecondary, fill: false),
+                              ),
+                              if (video) ...[
+                                const SizedBox(width: 6),
+                                const Icon(Icons.videocam_rounded, size: 14, color: CallPillTokens.textSecondary),
+                              ],
+                            ],
+                          ),
+                        ),
+                      if (_ended)
+                        Opacity(
+                          opacity: subtitleT,
+                          child: callTextBox(live.subtitle!, overSub, CallPillTokens.endedSubtitle, fill: false),
+                        ),
+                    ],
+                  ),
+                  start: CallMotion.titleStart,
+                  ms: CallMotion.titleMs,
+                  dy: -4,
+                ),
+              ),
+              Positioned.fromRect(
+                rect: live.divider!,
+                // The divider draws in left to right on arrival and then stays fixed.
+                child: _in(
+                  const ColoredBox(color: CallPillTokens.cardDivider),
+                  start: CallMotion.dividerStart,
+                  ms: CallMotion.dividerMs,
+                  scaleXFrom: 0,
+                ),
+              ),
+              if (_ended)
+                Positioned.fromRect(
+                  rect: over.handset!,
+                  child: Opacity(
+                    opacity: handset,
+                    child: Transform.translate(
+                      offset: Offset(0, 3 * (1 - handset)),
+                      child: const Icon(Icons.phone, size: 12.5, color: CallPillTokens.endedHandset),
+                    ),
+                  ),
+                ),
+              if (_end.value < 1)
+                Positioned.fromRect(
+                  rect: live.dot!,
+                  child: _in(
+                    Opacity(
+                      opacity: 1 - dotT,
+                      child: Transform.scale(
+                        scale: 1 - 0.5 * dotT,
+                        child: LiveDot(size: live.dot!.width),
                       ),
                     ),
-                    const Spacer(),
-                    _ArriveStage(
-                      animation: _arrive,
-                      startMs: 110,
-                      durationMs: 150,
-                      dy: 4,
-                      child: SizedBox(height: 34, child: _buttons()),
-                    ),
-                  ],
+                    start: CallMotion.rowStart,
+                    ms: CallMotion.rowMs,
+                    dy: 4,
+                  ),
+                ),
+              Positioned.fromRect(
+                rect: duration.rect,
+                child: _in(
+                  callDurationBox(
+                    duration,
+                    since: event.connectedAt,
+                    fixed: _ended
+                        ? (widget.length ?? Duration.zero)
+                        : (event.connectedAt == null ? Duration.zero : null),
+                    color: Color.lerp(CallPillTokens.textPrimary, CallPillTokens.endedDuration, durationT),
+                  ),
+                  start: CallMotion.rowStart,
+                  ms: CallMotion.rowMs,
+                  dy: 4,
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// A call that just ended, was missed or declined: the card alone.
-  Widget _buildExit(CallCopy copy) {
-    final missed = _state == CallState.missed || _state == CallState.declined;
-    // The face and the words are one group, centred in the card both ways.
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Center(
-        child: SizedBox(
-          height: 44,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _expandedFace(copy),
-              const SizedBox(width: 12),
-              Flexible(child: _expandedText(copy)),
-            ],
-          ),
-        ),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.all(6),
-      child: missed
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                color: CallColors.missedSurface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: CallColors.missedEdge.withValues(alpha: 0.85), width: 1.5),
-              ),
-              child: SizedBox.expand(child: content),
-            )
-          : DashSurface(
-              radius: BorderRadius.circular(18),
-              child: SizedBox.expand(child: content),
-            ),
-    );
-  }
-
-  /// Line 1 the name; line 2 "Source · Status" in grey, with only a few
-  /// status words in colour ("Connected", and everything on a missed call).
-  Widget _expandedText(CallCopy copy) {
-    final now = DateTime.now();
-    final state = _state;
-    final beat = _showingConnectedBeat;
-    final source = copy.source;
-
-    var statusWord = copy.status;
-    String? tail;
-    var coloured = false;
-    switch (state) {
-      case CallState.connected:
-        if (beat) {
-          coloured = true;
-        } else {
-          statusWord = copy.kind;
-          tail = copy.duration(now);
-        }
-      case CallState.inCall:
-        tail = copy.duration(now);
-      case CallState.ended:
-        tail = copy.lengthText;
-      case CallState.missed:
-      case CallState.declined:
-        coloured = true;
-      case CallState.incoming:
-      case CallState.outgoing:
-      case CallState.waiting:
-    }
-    final statusColor = coloured ? copy.accent : _subColor;
-    final inProgress = state == CallState.inCall || (state == CallState.connected && !beat);
-    final base = inProgress || state == CallState.ended ? _sub.copyWith(color: const Color(0xFF98989D)) : _sub;
-
-    final Widget line2;
-    if (state.isExit) {
-      // One line that gives up its end first, so the app's name only shortens
-      // when there is genuinely no room.
-      line2 = Text.rich(
-        TextSpan(
-          style: base,
-          children: [
-            TextSpan(
-              text: statusWord,
-              style: base.copyWith(color: statusColor),
-            ),
-            if (tail != null) TextSpan(text: ' · $tail'),
-            if (source != null)
-              TextSpan(
-                text: ' · $source',
-                style: base.copyWith(color: coloured ? statusColor : null),
-              ),
-          ],
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      );
-    } else {
-      // The source gives way first: the status is the part that matters. It
-      // only shortens when the rest of the line leaves it no room.
-      line2 = LayoutBuilder(
-        builder: (context, constraints) {
-          double width(String text, TextStyle style) {
-            final painter = TextPainter(
-              text: TextSpan(text: text, style: style),
-              maxLines: 1,
-              textDirection: TextDirection.ltr,
-            )..layout();
-            return painter.width;
-          }
-
-          final statusStyle = base.copyWith(color: statusColor);
-          final rest =
-              (source == null ? 0 : width(' · ', base)) +
-              width(statusWord, statusStyle) +
-              (tail == null ? 0.0 : width(' · $tail', base));
-          final room = (constraints.maxWidth - rest).clamp(0.0, constraints.maxWidth);
-          return Row(
-            children: [
-              if (source != null) ...[
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: room),
-                  child: Text(source, maxLines: 1, overflow: TextOverflow.ellipsis, style: base),
-                ),
-                Text(' · ', maxLines: 1, style: base),
-              ],
-              Flexible(
-                child: Text(statusWord, maxLines: 1, overflow: TextOverflow.ellipsis, style: statusStyle),
-              ),
-              if (tail != null) Text(' · $tail', maxLines: 1, style: base),
-            ],
-          );
-        },
-      );
-    }
-
-    return _ArriveStage(
-      animation: _arrive,
-      startMs: 40,
-      durationMs: 200,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            copy.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: DashType.titleLg.copyWith(
-              fontSize: 14.5,
-              color: state == CallState.ended ? const Color(0xFFE5E5EA) : DashColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween(begin: const Offset(0, 0.25), end: Offset.zero).animate(animation),
-                child: child,
-              ),
-            ),
-            layoutBuilder: (current, previous) =>
-                Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
-            child: KeyedSubtree(
-              key: ValueKey('${state.name}/${beat ? 'beat' : 'run'}'),
-              child: SizedBox(height: 14, child: line2),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static const Color _subColor = DashColors.textSecondary;
-  static const TextStyle _sub = TextStyle(
-    color: _subColor,
-    fontSize: 11.5,
-    fontWeight: FontWeight.w400,
-    height: 14 / 11.5,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
-
-  /// The 44 pt face. No ring on a person; a meeting or call in progress shows
-  /// the app (ringed while waiting or just admitted, a tile with a mic or camera
-  /// badge once live).
-  Widget _expandedFace(CallCopy copy) {
-    final state = _state;
-    final event = widget.event;
-    const size = 44.0;
-    final beat = _showingConnectedBeat;
-
-    final Widget face;
-    switch (state) {
-      case CallState.waiting:
-        face = _RingedFace(
-          size: size,
-          ring: _Ring(
-            state: state,
-            color: CallColors.amber,
-            loop: _ring,
-            breath: _breath,
-            reduce: _reduce,
-            width: 2,
-            glow: true,
-          ),
-          child: _BrandDisc(size: 38, event: event, copy: copy, collapsed: false, dark: const Color(0xFF18181A)),
-        );
-      case CallState.connected when beat:
-        face = _RingedFace(
-          size: size,
-          ring: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF112A19),
-              border: Border.all(color: CallColors.green, width: 2),
-              boxShadow: [BoxShadow(color: CallColors.green.withValues(alpha: 0.3), blurRadius: 8)],
-            ),
-          ),
-          child: const CheckPop(size: 30, circleColor: Colors.transparent, checkColor: CallColors.green),
-        );
-      case CallState.connected:
-      case CallState.inCall:
-        face = (copy.brand != null || event.icon != null)
-            ? _AppTile(size: size, event: event, copy: copy)
-            : Container(
-                width: size,
-                height: size,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(color: DashColors.control, shape: BoxShape.circle),
-                child: Icon(copy.glyph, size: 19, color: Colors.white),
-              );
-      case CallState.ended:
-      case CallState.missed:
-      case CallState.declined:
-      case CallState.incoming:
-      case CallState.outgoing:
-        face = copy.hasTitle
-            ? _PersonFace(event: event, copy: copy, size: size, collapsed: false)
-            : (copy.brand != null || event.icon != null)
-            ? _BrandDisc(size: size, event: event, copy: copy, collapsed: false)
-            : Container(
-                width: size,
-                height: size,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(color: DashColors.control, shape: BoxShape.circle),
-                child: Icon(copy.glyph, size: 19, color: Colors.white),
-              );
-    }
-    return _ArriveHero(animation: _arrive, child: face);
-  }
-
-  // ── buttons ────────────────────────────────────────────────────────────────
-  /// The row under the card's text: one full-width "Open", or two where the
-  /// source app lets us do more.
-  Widget _buttons() {
-    final e = widget.event;
-    void act(CallAction a) => widget.onAction(e, a);
-    Widget open() => _CallButton(
-      label: 'Open',
-      background: DashColors.control,
-      hover: DashColors.controlHover,
-      foreground: DashColors.textPrimary,
-      onTap: () => act(CallAction.open),
-    );
-    switch (_state) {
-      case CallState.incoming:
-        if (e.can(CallAction.accept) && e.can(CallAction.decline)) {
-          return Row(
-            children: [
-              Expanded(
-                child: _CallButton(
-                  label: 'Decline',
-                  background: CallColors.decline,
-                  hover: CallColors.declineHover,
-                  foreground: Colors.white,
-                  onTap: () => act(CallAction.decline),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CallButton(
-                  label: e.isVideo ? 'Accept Video' : 'Accept',
-                  icon: e.isVideo ? Icons.videocam_rounded : null,
-                  background: CallColors.accept,
-                  hover: CallColors.acceptHover,
-                  foreground: Colors.white,
-                  onTap: () => act(CallAction.accept),
-                ),
-              ),
-            ],
-          );
-        }
-        return open();
-      case CallState.outgoing:
-      case CallState.waiting:
-      case CallState.connected:
-      case CallState.inCall:
-        if (e.can(CallAction.leave)) {
-          return Row(
-            children: [
-              Expanded(child: open()),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CallButton(
-                  label: _state == CallState.outgoing ? 'Cancel' : 'Leave',
-                  icon: Icons.call_end_rounded,
-                  background: CallColors.leave,
-                  hover: CallColors.leaveHover,
-                  foreground: CallColors.red,
-                  onTap: () => act(CallAction.leave),
-                ),
-              ),
-            ],
-          );
-        }
-        return open();
-      case CallState.ended:
-      case CallState.missed:
-      case CallState.declined:
-        return const SizedBox.shrink();
-    }
-  }
-}
-
-// ── pieces ───────────────────────────────────────────────────────────────────
-
-/// The app's mark: a small tile in its colour with a glyph (a circle for
-/// WhatsApp), or the app's own icon when it is not one the designs draw.
-class _AppMark extends StatelessWidget {
-  const _AppMark({required this.size, required this.event, required this.copy, this.radius});
-
-  final double size;
-  final CallEvent event;
-  final CallCopy copy;
-  final double? radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = radius ?? size * 0.26;
-    final brand = copy.brand;
-    if (brand != null) {
-      return Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: brand.tile,
-          shape: brand.circular ? BoxShape.circle : BoxShape.rectangle,
-          borderRadius: brand.circular ? null : BorderRadius.circular(r),
-        ),
-        child: Icon(brand.glyph, size: size * 0.62, color: brand.glyphColor),
-      );
-    }
-    final icon = event.icon;
-    if (icon != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(r),
-        child: Image.memory(icon, width: size, height: size, gaplessPlayback: true),
-      );
-    }
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: DashColors.control, borderRadius: BorderRadius.circular(r)),
-      child: Icon(copy.glyph, size: size * 0.6, color: Colors.white),
-    );
-  }
-}
-
-/// A small mark in the corner of a face, cut out of it by a dark outline.
-class _Badge extends StatelessWidget {
-  const _Badge({required this.child, required this.size, required this.cutout, required this.radius});
-
-  final Widget child;
-  final double size;
-  final Color cutout;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size + 3,
-      height: size + 3,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: cutout, borderRadius: BorderRadius.circular(radius + 1.5)),
-      child: child,
-    );
-  }
-}
-
-/// The ring round the face: ripples while ringing (two, half a loop apart), a
-/// slow breath while waiting, a still thin line otherwise.
-class _Ring extends StatelessWidget {
-  const _Ring({
-    required this.state,
-    required this.color,
-    required this.loop,
-    required this.breath,
-    required this.reduce,
-    required this.width,
-    this.glow = false,
-    this.maxRipple = 1.48,
-  });
-
-  final CallState state;
-  final Color color;
-  final Animation<double> loop;
-  final Animation<double> breath;
-  final bool reduce;
-  final double width;
-  final bool glow;
-
-  /// How far a ripple grows, as a multiple of the ring.
-  final double maxRipple;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget circle(double opacity, {bool withGlow = false}) => DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: color.withValues(alpha: opacity),
-          width: width,
-        ),
-        boxShadow: withGlow ? [BoxShadow(color: color.withValues(alpha: 0.35 * opacity), blurRadius: 5)] : null,
-      ),
-    );
-
-    if (state == CallState.incoming || state == CallState.outgoing) {
-      if (reduce) return circle(1, withGlow: glow);
-      return AnimatedBuilder(
-        animation: loop,
-        builder: (context, _) {
-          Widget ripple(double phase) {
-            final t = Curves.easeOutCubic.transform((loop.value + phase) % 1.0);
-            return Opacity(
-              opacity: 0.42 * (1 - t),
-              child: Transform.scale(scale: 1.0 + (maxRipple - 1.0) * t, child: circle(1)),
-            );
-          }
-
-          return Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(child: circle(1, withGlow: glow)),
-              Positioned.fill(child: ripple(0)),
-              Positioned.fill(child: ripple(0.5)),
-            ],
-          );
-        },
-      );
-    }
-    if (state == CallState.waiting) {
-      if (reduce) return circle(0.95, withGlow: glow);
-      return AnimatedBuilder(
-        animation: breath,
-        builder: (context, _) {
-          final t = Curves.easeInOutSine.transform(breath.value);
-          return Opacity(
-            opacity: 0.55 + 0.45 * t,
-            child: Transform.scale(
-              scale: 0.985 + 0.03 * t,
-              child: circle(1, withGlow: glow),
-            ),
-          );
-        },
-      );
-    }
-    return circle(0.9, withGlow: glow);
-  }
-}
-
-/// A face with a ring drawn round it.
-class _RingedFace extends StatelessWidget {
-  const _RingedFace({required this.ring, required this.size, required this.child});
-
-  final Widget ring;
-  final double size;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(child: ring),
-          Center(child: child),
-        ],
-      ),
-    );
-  }
-}
-
-/// The person: their photo, else their initials on a lit grey disc — with the
-/// app's mark as a badge in the corner. A call that ended dims the face and
-/// greys the badge; a missed one tints both red.
-class _PersonFace extends StatelessWidget {
-  const _PersonFace({required this.event, required this.copy, required this.size, required this.collapsed});
-
-  final CallEvent event;
-  final CallCopy copy;
-  final double size;
-  final bool collapsed;
-
-  static String initialsOf(String name) {
-    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return '';
-    final first = String.fromCharCode(words.first.runes.first).toUpperCase();
-    if (words.length == 1) return first;
-    return first + String.fromCharCode(words.last.runes.first).toUpperCase();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final state = copy.state;
-    final ended = state == CallState.ended;
-    final missed = state == CallState.missed || state == CallState.declined;
-    final hasMark = copy.brand != null || event.icon != null;
-
-    // Nobody to show but the app: the app is the face.
-    if (!copy.hasTitle && event.avatar == null) {
-      return _BrandDisc(size: size, event: event, copy: copy, collapsed: collapsed);
-    }
-
-    final avatar = event.avatar;
-    final initials = _PersonFace.initialsOf(copy.name);
-    Widget face;
-    if (avatar != null) {
-      face = ClipOval(
-        child: Image.memory(avatar, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true),
-      );
-    } else {
-      face = Container(
-        width: size,
-        height: size,
-        // Collapsed, the badge takes the lower right: the initials sit up and left.
-        alignment: collapsed ? const Alignment(-0.14, -0.24) : Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: missed ? const Color(0xFF3B1B1D) : null,
-          gradient: missed
-              ? null
-              : const RadialGradient(
-                  center: Alignment(-0.45, -0.6),
-                  radius: 1.0,
-                  colors: [CallColors.monogramLight, CallColors.monogramDark],
-                ),
-        ),
-        child: Text(
-          initials,
-          style: TextStyle(
-            color: missed ? const Color(0xFFF2B8B5) : Colors.white,
-            fontSize: collapsed ? 9 : 16,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.1,
-          ),
-        ),
-      );
-    }
-    if (ended) face = Opacity(opacity: 0.65, child: face);
-    if (!hasMark) return face;
-
-    final mark = collapsed ? 11.0 : 17.0;
-    final brand = copy.brand;
-    final Widget badgeChild = ended
-        ? Container(
-            width: mark,
-            height: mark,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: const Color(0xFF48484A), borderRadius: BorderRadius.circular(4)),
-            child: Icon(brand?.glyph ?? Icons.videocam_rounded, size: mark * 0.66, color: const Color(0xFFC7C7CC)),
-          )
-        : _AppMark(size: mark, event: event, copy: copy, radius: collapsed ? 3 : 4.5);
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        face,
-        Positioned(
-          right: collapsed ? -5 : -5,
-          bottom: collapsed ? -5 : -5,
-          child: _Badge(
-            size: mark,
-            cutout: collapsed ? Colors.black : (missed ? CallColors.missedSurface : DashColors.card),
-            radius: brand?.circular == true ? (mark + 3) / 2 : (collapsed ? 3 : 4.5),
-            child: badgeChild,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The app standing in for a person: collapsed, a solid disc in its colour with
-/// a white glyph (a dark disc with its glyph in colour when its tile is white);
-/// expanded, its tile on a dark disc.
-class _BrandDisc extends StatelessWidget {
-  const _BrandDisc({required this.size, required this.event, required this.copy, required this.collapsed, this.dark});
-
-  final double size;
-  final CallEvent event;
-  final CallCopy copy;
-  final bool collapsed;
-
-  /// A dark disc to sit on, when the face is not the app's own colour.
-  final Color? dark;
-
-  @override
-  Widget build(BuildContext context) {
-    final brand = copy.brand;
-    final icon = event.icon;
-    if (brand == null) {
-      return Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: dark ?? DashColors.control, shape: BoxShape.circle),
-        child: icon == null
-            ? Icon(copy.glyph, size: size * 0.5, color: Colors.white)
-            : Image.memory(icon, width: size * 0.6, height: size * 0.6),
-      );
-    }
-    if (dark == null && !brand.onLight) {
-      // The app's colour, dark: a tinted disc with its glyph in the colour.
-      return Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(brand.tile.withValues(alpha: 0.22), const Color(0xFF0B0B0D)),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(brand.glyph, size: size * (collapsed ? 0.56 : 0.58), color: brand.tile),
-      );
-    }
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: dark ?? DashColors.control, shape: BoxShape.circle),
-      child: _AppMark(size: size * (collapsed ? 0.62 : 0.56), event: event, copy: copy, radius: collapsed ? 4 : 6),
-    );
-  }
-}
-
-/// A call in progress on the collapsed pill: a solid green disc, a white
-/// glyph, the app's mark in the corner.
-class _LiveFace extends StatelessWidget {
-  const _LiveFace({required this.size, required this.icon, required this.event, required this.copy});
-
-  final double size;
-  final IconData icon;
-  final CallEvent event;
-  final CallCopy copy;
-
-  @override
-  Widget build(BuildContext context) {
-    final disc = Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(color: CallColors.green, shape: BoxShape.circle),
-      child: Icon(icon, size: size * 0.56, color: Colors.white),
-    );
-    final hasMark = copy.brand != null || event.icon != null;
-    if (!hasMark) return disc;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        disc,
-        Positioned(
-          right: -4,
-          bottom: -4,
-          child: _Badge(
-            size: 12,
-            cutout: Colors.black,
-            radius: copy.brand?.circular == true ? 7.5 : 3,
-            child: _AppMark(size: 12, event: event, copy: copy, radius: 3),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The app's tile with a green mic or camera badge: how a call in progress
-/// reads on the expanded card.
-class _AppTile extends StatelessWidget {
-  const _AppTile({required this.size, required this.event, required this.copy});
-
-  final double size;
-  final CallEvent event;
-  final CallCopy copy;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        _AppMark(size: size, event: event, copy: copy, radius: 10),
-        Positioned(
-          right: -4,
-          bottom: -4,
-          child: _Badge(
-            size: 15,
-            cutout: DashColors.card,
-            radius: 9,
-            child: Container(
-              width: 15,
-              height: 15,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(color: CallColors.green, shape: BoxShape.circle),
-              child: Icon(event.isVideo ? Icons.videocam_rounded : Icons.mic_rounded, size: 9.5, color: Colors.white),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The 24 pt disc on the right of the collapsed pill. While ringing the glyph
-/// tilts (a phone) or nods (a camera) for the first half of each loop and rests
-/// for the second.
-class _GlyphDot extends StatelessWidget {
-  const _GlyphDot({required this.icon, required this.color, this.loop, this.tilt = false, this.nod = false});
-
-  final IconData icon;
-  final Color color;
-  final Animation<double>? loop;
-  final bool tilt;
-  final bool nod;
-
-  @override
-  Widget build(BuildContext context) {
-    final glyph = Icon(icon, size: 14, color: color);
-    Widget inner = glyph;
-    final l = loop;
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (l != null && !reduce && (tilt || nod)) {
-      inner = AnimatedBuilder(
-        animation: l,
-        child: glyph,
-        builder: (context, child) {
-          // 0..0.4375 of the loop moves; the rest rests.
-          final p = (l.value / 0.4375).clamp(0.0, 1.0);
-          if (tilt) {
-            // 0 → −10° → +10° → 0°
-            final a = p >= 1
-                ? 0.0
-                : (p < 0.25 ? -p / 0.25 : (p < 0.75 ? -1 + (p - 0.25) / 0.25 : 1 - (p - 0.75) / 0.25));
-            return Transform.rotate(angle: a * 10 * 3.14159265 / 180, child: child);
-          }
-          final wave = p >= 1 ? 0.0 : Curves.easeInOutSine.transform(p);
-          final s = wave < 0.5 ? wave * 2 : (1 - wave) * 2;
-          return Transform.scale(scaleX: 1 + 0.06 * s, scaleY: 1 - 0.05 * s, child: child);
-        },
-      );
-    }
-    return Container(
-      width: 26,
-      height: 26,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(color: DashColors.control, shape: BoxShape.circle),
-      child: inner,
-    );
-  }
-}
-
-class _TrailingText extends StatelessWidget {
-  const _TrailingText(this.text, {super.key, required this.color, this.time = false});
-
-  final String text;
-  final Color color;
-
-  /// The running length: regular weight, tabular.
-  final bool time;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 180),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(animation),
-          child: child,
-        ),
-      ),
-      layoutBuilder: (current, previous) => Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
-      child: Padding(
-        key: ValueKey('$text/$color'),
-        padding: const EdgeInsets.only(right: 2),
-        child: Text(
-          text,
-          maxLines: 1,
-          style: TextStyle(
-            color: color,
-            fontSize: time ? 11.5 : 11,
-            fontWeight: time ? FontWeight.w400 : FontWeight.w500,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// "Calling" with three dots that rise and fall one after another.
-class _Ellipsis extends StatelessWidget {
-  const _Ellipsis({required this.base, required this.loop, required this.color});
-
-  final String base;
-  final Animation<double> loop;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    const style = TextStyle(fontSize: 11, fontWeight: FontWeight.w400, height: 1.2);
-    final s = style.copyWith(color: color);
-    if (reduce) return Text('$base…', maxLines: 1, style: s);
-    return AnimatedBuilder(
-      animation: loop,
-      builder: (context, _) {
-        // 1200 ms per dot cycle against the 1600 ms loop.
-        final cycle = (loop.value * 1600 / 1200) % 1.0;
-        double dot(int i) {
-          final p = ((cycle - i * (200 / 1200)) % 1.0 + 1.0) % 1.0;
-          final tri = p < 0.5 ? p * 2 : (1 - p) * 2;
-          return 0.25 + 0.75 * Curves.easeInOut.transform(tri);
-        }
-
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(base, maxLines: 1, style: s),
-            for (var i = 0; i < 3; i++)
-              Opacity(
-                opacity: dot(i),
-                child: Text('.', style: s),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// The arrival of the face: scale 0.82 → 1 with a touch of overshoot, starting
-/// 55 ms in and taking 260 ms.
-class _ArriveHero extends StatelessWidget {
-  const _ArriveHero({required this.animation, required this.child});
-
-  final Animation<double> animation;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      child: child,
-      builder: (context, child) {
-        if (animation.value >= 1) return child!;
-        final e = animation.value * 360;
-        final p = ((e - 55) / 260).clamp(0.0, 1.0);
-        final pop = IslandMotion.popCurve.transform(p);
-        return Opacity(
-          opacity: Curves.easeOut.transform(p),
-          child: Transform.scale(scale: 0.82 + 0.18 * pop, child: child),
-        );
-      },
-    );
-  }
-}
-
-/// A part of the card that fades in (and rises [dy] px) over its own window of
-/// the arrival.
-class _ArriveStage extends StatelessWidget {
-  const _ArriveStage({
-    required this.animation,
-    required this.startMs,
-    required this.durationMs,
-    required this.child,
-    this.dy = 0,
-  });
-
-  final Animation<double> animation;
-  final int startMs;
-  final int durationMs;
-  final double dy;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      child: child,
-      builder: (context, child) {
-        if (animation.value >= 1) return child!;
-        final p = Curves.easeOutCubic.transform(((animation.value * 360 - startMs) / durationMs).clamp(0.0, 1.0));
-        return Opacity(
-          opacity: p,
-          child: Transform.translate(offset: Offset(0, dy * (1 - p)), child: child),
-        );
-      },
-    );
-  }
-}
-
-/// A button of the card's bottom row: 34 pt tall, softly rounded.
-class _CallButton extends StatefulWidget {
-  const _CallButton({
-    required this.label,
-    required this.background,
-    required this.hover,
-    required this.foreground,
-    required this.onTap,
-    this.icon,
-  });
-
-  final String label;
-  final IconData? icon;
-  final Color background;
-  final Color hover;
-  final Color foreground;
-  final VoidCallback onTap;
-
-  @override
-  State<_CallButton> createState() => _CallButtonState();
-}
-
-class _CallButtonState extends State<_CallButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return Semantics(
-      button: true,
-      label: widget.label,
-      excludeSemantics: true,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed && !reduce ? 0.96 : 1.0,
-            duration: Duration(milliseconds: _pressed ? 75 : 130),
-            curve: Curves.easeOut,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              curve: Curves.easeOut,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _hovered ? widget.hover : widget.background,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(widget.icon, size: 14, color: widget.foreground),
-                    const SizedBox(width: 6),
-                  ],
-                  Flexible(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: widget.foreground,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.1,
+              if (_ended)
+                Positioned.fromRect(
+                  rect: over.endedLabel!,
+                  child: Opacity(
+                    opacity: label,
+                    child: Transform.translate(
+                      offset: Offset(0, 3 * (1 - label)),
+                      child: const Align(
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.check_rounded, size: 13, color: CallPillTokens.endedLabel),
+                            SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Ended',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.clip,
+                                style: TextStyle(
+                                  color: CallPillTokens.endedLabel,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
+                ),
+              if (_end.value < 1)
+                Positioned.fromRect(
+                  rect: live.open!,
+                  child: IgnorePointer(
+                    ignoring: _ended,
+                    child: _in(
+                      Opacity(
+                        opacity: 1 - openT,
+                        child: Transform.scale(
+                          scale: 1 - 0.08 * openT,
+                          child: OpenCapsule(
+                            label: 'Open ${copy.openLabel}',
+                            onTap: () => widget.onAction(widget.event, CallAction.open),
+                          ),
+                        ),
+                      ),
+                      start: CallMotion.openStart,
+                      ms: CallMotion.openMs,
+                      scaleFrom: 0.94,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

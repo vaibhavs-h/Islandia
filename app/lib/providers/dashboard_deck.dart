@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../shell/motion_widgets.dart';
 import '../shell/spring_curve.dart';
 import 'dashboard_layout.dart';
+import 'dashboard_tile_call.dart';
 import 'dashboard_tasks.dart';
 import 'dashboard_tile_clock.dart';
 import 'dashboard_tile_downloads.dart';
@@ -18,6 +19,7 @@ IconData glyphForTask(DashboardTask task) => switch (task.kind) {
   DashboardTaskKind.downloadDone => Icons.check,
   DashboardTaskKind.timer => Icons.timer_outlined,
   DashboardTaskKind.stopwatch => Icons.timer,
+  DashboardTaskKind.call => Icons.videocam_rounded,
 };
 
 /// A task as a tile of the given size, dispatched to the right tile widget.
@@ -26,6 +28,7 @@ Widget buildTaskTile(DashboardTask task, TileSize size, double width, DashboardA
     NowPlayingTask() => nowPlayingTile(task, size, width, actions),
     DownloadTask() || DownloadDoneTask() => downloadTile(task, size, width, actions),
     TimerTask() || StopwatchTask() => clockTile(task, size, width, actions),
+    CallTask() => callTile(task, size, width, actions),
   };
 }
 
@@ -34,6 +37,7 @@ Widget buildCollapsedPrimary(DashboardTask task, double width) {
   return switch (task) {
     DownloadTask() || DownloadDoneTask() => downloadCollapsedPrimary(task, width),
     TimerTask() || StopwatchTask() => clockCollapsedPrimary(task, width),
+    CallTask() => callCollapsedPrimary(task, width),
     NowPlayingTask() => SizedBox(width: width, height: 41),
   };
 }
@@ -44,6 +48,7 @@ Widget buildTaskChip(DashboardTask task, {bool wideNowPlaying = false}) {
     NowPlayingTask() => nowPlayingChip(task, wide: wideNowPlaying),
     DownloadTask() || DownloadDoneTask() => downloadChip(task),
     TimerTask() || StopwatchTask() => clockChip(task),
+    CallTask() => callChip(task),
   };
 }
 
@@ -358,6 +363,7 @@ Color _accentForTask(DashboardTask task) => switch (task.kind) {
   DashboardTaskKind.downloadDone => DashColors.charging,
   DashboardTaskKind.timer => DashColors.warning,
   DashboardTaskKind.stopwatch => DashColors.stopwatch,
+  DashboardTaskKind.call => DashColors.charging,
 };
 
 /// The 64 × 40 control beside the second slot: the next task's glyph, how many

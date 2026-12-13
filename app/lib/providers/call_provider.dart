@@ -1,31 +1,13 @@
 import 'package:flutter/services.dart';
 
-/// Where a call or meeting is, as the pill tells it. Declaration order is the
-/// order a call normally moves through.
+/// Where a call or meeting is, as the pill tells it. Only a call that is going on and one that
+/// has just ended are followed: there are no rings, waiting rooms or missed calls.
 enum CallState {
-  /// Someone is calling the user and it is ringing.
-  incoming,
-
-  /// The user is calling someone and it is ringing there.
-  outgoing,
-
-  /// In a meeting that is locked or has a waiting room, not yet let in.
-  waiting,
-
-  /// Just admitted or just answered: the call has connected.
-  connected,
-
   /// In a call or meeting.
   inCall,
 
   /// The call finished.
-  ended,
-
-  /// An incoming call that rang out.
-  missed,
-
-  /// An incoming call that was turned down.
-  declined;
+  ended;
 
   static CallState? parse(Object? raw) {
     for (final state in CallState.values) {
@@ -34,23 +16,21 @@ enum CallState {
     return null;
   }
 
-  bool get isRinging => this == incoming;
-
-  /// The three that say a call is over.
-  bool get isExit => this == ended || this == missed || this == declined;
+  bool get isExit => this == ended;
 }
 
 /// What the user can do from the pill for a call. Native lists only the ones
-/// that really work for the source app.
-enum CallAction { open, accept, decline, leave }
+/// that really work for the source app: for now that is bringing the call's app
+/// (or its tab) forward.
+enum CallAction { open }
 
 /// One call or meeting session, as native reports it. [id] stays the same for
 /// the whole session, so a later event with the same id is the same call
-/// moving to its next [state].
+/// updated (a title that arrived late) or ended.
 ///
 /// Everything except [id], [state] and [appName] may be missing: the pill has a
-/// fallback for each (a monogram for no avatar, the app's own name for no
-/// caller, "Call in progress" for nothing at all).
+/// fallback for each (the app's own name for no title, "Call in progress" for
+/// nothing at all).
 class CallEvent {
   const CallEvent({
     required this.id,
@@ -61,21 +41,20 @@ class CallEvent {
     this.isVideo = false,
     this.connectedAt,
     this.icon,
-    this.avatar,
     this.actions = const {CallAction.open},
   });
 
   final String id;
   final CallState state;
 
-  /// The app or service people know it by ("Zoom", "Google Meet", "FaceTime").
+  /// The app or service people know it by ("Zoom", "Google Meet", "Discord").
   final String appName;
 
   /// Bundle identifier of the app that owns the call (the browser, for a web
   /// call).
   final String? appId;
 
-  /// The caller's name or the meeting's title.
+  /// The meeting's title or code, when there is one.
   final String? title;
   final bool isVideo;
 
@@ -84,9 +63,6 @@ class CallEvent {
 
   /// The app's icon (PNG).
   final Uint8List? icon;
-
-  /// The caller's photo (PNG), when one is known.
-  final Uint8List? avatar;
   final Set<CallAction> actions;
 
   bool can(CallAction action) => actions.contains(action);
@@ -101,7 +77,6 @@ class CallEvent {
       isVideo: isVideo,
       connectedAt: connectedAt ?? this.connectedAt,
       icon: icon,
-      avatar: avatar,
       actions: actions ?? this.actions,
     );
   }
@@ -134,13 +109,12 @@ class CallEvent {
       isVideo: raw['video'] == true,
       connectedAt: connected is int ? DateTime.fromMillisecondsSinceEpoch(connected) : null,
       icon: raw['icon'] is Uint8List ? raw['icon'] as Uint8List : null,
-      avatar: raw['avatar'] is Uint8List ? raw['avatar'] as Uint8List : null,
       actions: actions,
     );
   }
 }
 
-/// Calls and meetings from any app or browser tab (§04, Phase 6). Native
+/// Calls and meetings from any app or browser tab. Native
 /// (CallActivityChannel.swift) works out which app is in a call from what the
 /// system already exposes and reports each change of state as one event.
 class CallProvider {

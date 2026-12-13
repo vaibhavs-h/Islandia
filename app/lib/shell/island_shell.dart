@@ -8,6 +8,8 @@ import '../engine/activity.dart';
 import '../engine/activity_stack.dart';
 import '../providers/audio_route_provider.dart';
 import '../providers/battery_provider.dart';
+import '../providers/call_activity.dart' show callActivityId;
+import '../providers/call_motion.dart';
 import '../providers/call_pill_controller.dart';
 import '../providers/call_provider.dart';
 import '../providers/call_simulator.dart';
@@ -343,6 +345,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   String? _lastTopId;
   ActivityPriority? _lastTopPriority;
 
+  /// How the call pill is involved in the swap that is playing, if it is (see [_CallSwap]).
+  _CallSwap _callSwap = _CallSwap.none;
+  bool _lastCallEnded = false;
+
   /// Whether the swap in flight covers what was showing (something more
   /// important arrived), uncovers it (that thing ended), or is a plain swap.
   _SwapKind _swapKind = _SwapKind.plain;
@@ -473,6 +479,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       );
     });
 
+    _calls.onSessionsChanged = _refreshDashboardTasks;
     _callSubscription = CallProvider.updates.listen(_calls.handle);
     // Debug builds only: `curl 'localhost:48877/?state=incoming&name=Aarav Mehta&app=FaceTime'`
     // plays any call state without a real call (see call_simulator.dart).
@@ -802,6 +809,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       tasks.add(DownloadTask(startedAt: seen('download:${transfer.id}'), transfer: transfer));
     }
     tasks.addAll(_doneDownloads);
+    // A call that is still going keeps a tile for as long as it lasts. Its brief
+    // pill is the call pill's own business, so it never opens a standalone card.
+    for (final call in _calls.liveCalls) {
+      tasks.add(CallTask(startedAt: _taskFirstSeen.putIfAbsent('call:${call.id}', DateTime.now), event: call));
+    }
 
     final ids = {for (final t in tasks) t.id};
     _taskFirstSeen.removeWhere((id, _) => !ids.contains(id));
@@ -962,6 +974,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// own expanded card. It holds while the pointer is on it and for the usual
   /// idle time after, then the island collapses straight to the dashboard.
   void _focusTask(DashboardTask task, Rect tile) {
+    // A call has no card of its own to open: a click on its tile opens the call's app.
+    if (task is CallTask) {
+      _callTileAction(task, CallAction.open);
+      return;
+    }
     _focusedTaskId = task.id;
     // The card grows out of the tile that was clicked (canvas → pill coordinates).
     _morphFrom = tile.shift(const Offset(6, 6));
@@ -975,6 +992,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _startAutoCollapseTimer();
   }
 
+  void _callTileAction(CallTask task, CallAction action) {
+    unawaited(_calls.press(task.event, action));
+    _startAutoCollapseTimer();
+  }
+
   late final DashboardActions _dashboardActions = DashboardActions(
     onInteraction: _startAutoCollapseTimer,
     onTimerPause: _pauseTimer,
@@ -983,6 +1005,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     onDownloadDoneHover: _hoverDone,
     onDownloadDoneDismiss: _dismissDone,
     onTaskTap: _focusTask,
+    onCallAction: _callTileAction,
   );
 
   void _pauseTimer(TimerTask task) {
@@ -1310,8 +1333,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _autoCollapseTimer?.cancel();
     _autoCollapseTimer = Timer(_autoCollapseDelay, () {
       if (_state != LifecycleState.expanded) return;
-      // An incoming call keeps its buttons for as long as it rings.
-      if (_isHovering || (_stack.top?.holdsExpanded ?? false)) {
+      if (_isHovering) {
         _startAutoCollapseTimer();
         return;
       }
@@ -1522,16 +1544,29 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// backwards. Two things of equal rank just stow and return as before.
   Widget _swapTransitionBuilder(Widget child, Animation<double> animation) {
     final kind = _swapKind;
+    final callSwap = _callSwap;
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (kind == _SwapKind.plain || reduce) {
       return _sequentialFadeTransitionBuilder(child, animation);
     }
+    if (callSwap == _CallSwap.handoff || callSwap == _CallSwap.endedIn) {
+      return _callFadeTransitionBuilder(child, animation, handoff: callSwap == _CallSwap.handoff);
+    }
+    // A call coming or going uses the call spec's numbers; everything else keeps the shell's own.
+    final call = callSwap == _CallSwap.arrive || callSwap == _CallSwap.leave;
+    final collapsedView = _state == LifecycleState.collapsed || _state == LifecycleState.hover;
+    final coverSink = call ? 4.0 : 3.0, coverScale = call ? 0.06 : 0.07;
+    final liftUp = call ? 8.0 : 7.0, liftScale = call ? 0.04 : 0.04;
+    final dropFrom = call ? (collapsedView ? 6.0 : 10.0) : 9.0;
+    final inStartCall = callSwap == _CallSwap.arrive
+        ? 20 / _swapTotalMs
+        : (callSwap == _CallSwap.leave ? 65 / _swapTotalMs : null);
     return AnimatedBuilder(
       animation: animation,
       child: child,
       builder: (context, child) {
         const outEnd = 0.40; // the outgoing layer is gone by 40% of the swap
-        const inStart = 0.28; // the incoming layer starts just before that
+        final inStart = inStartCall ?? 0.28; // the incoming layer starts just before that
         final outgoing = animation.status == AnimationStatus.reverse;
         if (outgoing) {
           final t = Curves.easeIn.transform(((1.0 - animation.value) / outEnd).clamp(0.0, 1.0));
@@ -1539,8 +1574,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
             opacity: (1.0 - t).clamp(0.0, 1.0),
             child: Transform.translate(
               // The covered layer sinks a little; the cover lifts into the notch.
-              offset: Offset(0, kind == _SwapKind.cover ? 3.0 * t : -7.0 * t),
-              child: Transform.scale(scale: kind == _SwapKind.cover ? 1.0 - 0.07 * t : 1.0 - 0.04 * t, child: child),
+              offset: Offset(0, kind == _SwapKind.cover ? coverSink * t : -liftUp * t),
+              child: Transform.scale(
+                scale: kind == _SwapKind.cover ? 1.0 - coverScale * t : 1.0 - liftScale * t,
+                child: child,
+              ),
             ),
           );
         }
@@ -1567,13 +1605,36 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         return Opacity(
           opacity: fade,
           child: Transform.translate(
-            offset: Offset(0, kind == _SwapKind.cover ? -9.0 * (1.0 - move) : 4.0 * (1.0 - move)),
+            offset: Offset(0, kind == _SwapKind.cover ? -dropFrom * (1.0 - move) : 4.0 * (1.0 - move)),
             child: Transform.scale(
-              scale: kind == _SwapKind.cover ? 0.96 + 0.04 * move : 0.93 + 0.07 * move,
+              scale: kind == _SwapKind.cover ? 0.96 + 0.04 * move : (call ? 0.94 : 0.93) + (call ? 0.06 : 0.07) * move,
               child: child,
             ),
           ),
         );
+      },
+    );
+  }
+
+  /// A call's piece handing over to the dashboard (the joined pill's 5 s are up) or the dashboard giving
+  /// way to the closing "Call ended" pill: plain fades, no drop and no lift. The outgoing piece clears
+  /// in its first 120 ms (settling 4 px on a handoff); the incoming one fades in 50 ms (handoff) or 40 ms
+  /// (ended) later over 200 ms, so the two are never both solid.
+  Widget _callFadeTransitionBuilder(Widget child, Animation<double> animation, {required bool handoff}) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        if (animation.status == AnimationStatus.reverse) {
+          final t = kCurveCollapse.transform((((1.0 - animation.value) * _swapTotalMs) / 120).clamp(0.0, 1.0));
+          return Opacity(
+            opacity: 1.0 - t,
+            child: Transform.translate(offset: Offset(0, handoff ? 4.0 * t : 0.0), child: child),
+          );
+        }
+        final start = handoff ? 50 : 40;
+        final t = kCurveExpand.transform(((animation.value * _swapTotalMs - start) / 200).clamp(0.0, 1.0));
+        return Opacity(opacity: t, child: child);
       },
     );
   }
@@ -1713,9 +1774,18 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
           : top.priority.index > before.index
           ? _SwapKind.uncover
           : _SwapKind.plain;
+      final wasCall = _lastTopId == callActivityId;
+      final nowCall = top?.id == callActivityId;
+      _callSwap = _CallSwap.none;
+      if (wasCall && !nowCall && top != null) {
+        _callSwap = _lastCallEnded ? _CallSwap.leave : _CallSwap.handoff;
+      } else if (!wasCall && nowCall && before != null) {
+        _callSwap = _calls.displayedIsEnded ? _CallSwap.endedIn : _CallSwap.arrive;
+      }
       _lastTopId = top?.id;
       _topIdGeneration++;
     }
+    if (top?.id == callActivityId) _lastCallEnded = _calls.displayedIsEnded;
     _lastTopPriority = top?.priority;
     // Only an empty pill (nothing registered at all) has room for the dots'
     // centered position. Every real activity — the dashboard included, whose
@@ -1730,8 +1800,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
         _dotsCompactTransition.forward();
       }
     }
-    // The pill's own fill and edge: a ringing timer/alarm is red, a missed call
-    // the same; everything else is plain black.
+    // The pill's own fill and edge: a ringing timer/alarm is red; everything else
+    // is plain black.
     final surface = top?.surface ?? (top?.priority == ActivityPriority.ringingEvent ? _ringingSurface : null);
     if (surface != null) _lastSurface = surface;
     final canExpandOnTap = _state == LifecycleState.collapsed || _state == LifecycleState.hover;
@@ -1814,7 +1884,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                     : null),
                           ),
                         ),
-                      // A ringing timer/alarm (or a missed call) gets a thin red
+                      // A ringing timer/alarm gets a thin red
                       // edge — the collapsed pill's is brighter, like a glow.
                       Positioned.fill(
                         child: IgnorePointer(
@@ -1874,6 +1944,10 @@ class _PausedTimer {
 
 /// See [_IslandShellState._swapKind].
 enum _SwapKind { plain, cover, uncover }
+
+/// Which part the call pill plays in a swap: it arrives (over the dashboard, music, a timer...), hands over
+/// to the dashboard after its 5 s, the dashboard gives way to the ended pill, or the ended pill leaves.
+enum _CallSwap { none, arrive, handoff, endedIn, leave }
 
 /// A small acknowledgement that a brief alert's countdown just started over
 /// (the view changed under it): the content settles from 97.5% to full size

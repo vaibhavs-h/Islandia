@@ -5,19 +5,19 @@ import 'package:flutter/foundation.dart';
 
 import 'call_provider.dart';
 
-/// Debug builds only: plays call states without a real call, so every pill and
-/// transition can be looked at and timed.
+/// Debug builds only: plays call states without a real call, so the pills and their
+/// transitions can be looked at and timed.
 ///
-///     curl 'localhost:48877/?state=incoming&name=Aarav%20Mehta&app=FaceTime&actions=open,accept,decline'
+///     curl 'localhost:48877/?state=inCall&app=Google%20Meet&name=abc-defg-hij&since=120&view=collapsed'
+///     curl 'localhost:48877/?state=ended'
 ///
 /// Query parameters:
-///  - `state`: incoming | outgoing | waiting | connected | inCall | ended | missed | declined
+///  - `state`: inCall | ended
 ///  - `id`: which call (default `sim`); a different id is a different call
-///  - `name`: the caller or meeting title (leave out for the app-only fallback)
+///  - `name`: the meeting's title or code (leave out for the app-only fallback)
 ///  - `app`: the app's name (leave out, with no name, for "Call in progress")
 ///  - `video`: 1 for a video call
 ///  - `since`: seconds ago the call connected, for the running length
-///  - `actions`: comma list of open, accept, decline, leave (default `open`)
 ///  - `view`: expanded | collapsed, to open or close the island before the state plays
 class CallSimulator {
   CallSimulator._();
@@ -47,7 +47,7 @@ class CallSimulator {
         if (event == null) {
           request.response
             ..statusCode = HttpStatus.badRequest
-            ..write('need state=incoming|outgoing|waiting|connected|inCall|ended|missed|declined\n');
+            ..write('need state=inCall|ended\n');
         } else {
           emit(event);
           request.response.write('ok ${event.state.name}\n');
@@ -68,11 +68,6 @@ class CallSimulator {
     final state = CallState.parse(p['state']);
     if (state == null) return null;
     final since = int.tryParse(p['since'] ?? '');
-    final actions = <CallAction>{
-      for (final name in (p['actions'] ?? 'open').split(','))
-        for (final a in CallAction.values)
-          if (a.name == name.trim()) a,
-    };
     return CallEvent(
       id: p['id'] ?? 'sim',
       state: state,
@@ -80,9 +75,6 @@ class CallSimulator {
       title: p['name'],
       isVideo: p['video'] == '1' || p['video'] == 'true',
       connectedAt: since == null ? null : DateTime.now().subtract(Duration(seconds: since)),
-      actions: actions,
-      icon: null,
-      avatar: null,
     );
   }
 }

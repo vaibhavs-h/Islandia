@@ -43,120 +43,60 @@ void main() {
 
   Activity? callPill() => stack.entries.where((a) => a.id == callActivityId).firstOrNull;
 
-  group('an incoming call', () {
-    test('takes the surface above everything and holds it with no timeout', () {
+  group('liveCalls (the dashboard tile)', () {
+    test('lists the calls that are going on, and tells the dashboard when they change', () {
       fakeAsync((async) {
         setUpController(async);
-        stack
-          ..register(_other('dashboard', ActivityPriority.dashboard))
-          ..register(_other('timer-ringing', ActivityPriority.ringingEvent))
-          ..register(_other('wifi', ActivityPriority.alert));
+        var changes = 0;
+        calls.onSessionsChanged = () => changes++;
 
-        calls.handle(_event(CallState.incoming));
+        calls.handle(_event(CallState.inCall, id: 'meet', app: 'Google Meet', title: 'abc'));
+        expect(calls.liveCalls.map((e) => e.id), ['meet']);
 
-        expect(stack.top!.id, callActivityId);
-        expect(stack.top!.priority, ActivityPriority.call);
-        expect(stack.top!.autoDismissAfter, isNull);
-        expect(stack.top!.holdsExpanded, isTrue);
-        expect(stack.top!.expandable, isTrue);
+        calls.handle(_event(CallState.inCall, id: 'chat', app: 'Discord'));
+        expect(calls.liveCalls.map((e) => e.id), ['meet', 'chat']);
 
-        // A minute of ringing and it is still there.
-        async.elapse(const Duration(minutes: 1));
-        expect(stack.top!.id, callActivityId);
-        calls.dispose();
+        calls.handle(_event(CallState.ended, id: 'meet'));
+        expect(calls.liveCalls.map((e) => e.id), ['chat']);
+        expect(changes, 3);
       });
     });
 
-    test('hands back to whatever was underneath when the ring stops being heard', () {
+    test('keeps a call after its brief pill has handed back, with the time it connected', () {
       fakeAsync((async) {
         setUpController(async);
-        stack.register(_other('dashboard', ActivityPriority.dashboard));
-        calls.handle(_event(CallState.incoming));
-
-        calls.handle(_event(CallState.missed));
-        // The missed beat is up for two seconds, readable, then gone.
-        expect(callPill()!.autoDismissAfter, CallTiming.missed);
-        async.elapse(CallTiming.missed + const Duration(milliseconds: 50));
-        expect(stack.top!.id, 'dashboard');
-        calls.dispose();
-      });
-    });
-
-    test('declined and cancelled hold the closing beat for 0.9 s', () {
-      fakeAsync((async) {
-        setUpController(async);
-        calls.handle(_event(CallState.incoming));
-        calls.handle(_event(CallState.declined));
-        expect(callPill()!.autoDismissAfter, CallTiming.ended);
-        async.elapse(CallTiming.ended + const Duration(milliseconds: 50));
+        calls.handle(_event(CallState.inCall, id: 'meet', app: 'Google Meet'));
+        async.elapse(CallTiming.window + const Duration(seconds: 1));
         expect(callPill(), isNull);
-
-        calls.handle(_event(CallState.incoming, id: 'b'));
-        calls.handle(_event(CallState.ended, id: 'b'));
-        expect(callPill()!.autoDismissAfter, CallTiming.ended);
-        calls.dispose();
-      });
-    });
-
-    test('answered: shows the connection for a beat and then hands back', () {
-      fakeAsync((async) {
-        setUpController(async);
-        stack.register(_other('dashboard', ActivityPriority.dashboard));
-        calls.handle(_event(CallState.incoming));
-
-        calls.handle(_event(CallState.connected));
-        expect(callPill()!.autoDismissAfter, CallTiming.answered);
-        async.elapse(CallTiming.answered + const Duration(milliseconds: 50));
-        expect(stack.top!.id, 'dashboard');
-
-        // The call carrying on, or moving to "in a call", does not bring it back.
-        calls.handle(_event(CallState.inCall));
-        expect(stack.top!.id, 'dashboard');
-        calls.dispose();
-      });
-    });
-
-    test('a second call rings over the first; when it ends the first comes back', () {
-      fakeAsync((async) {
-        setUpController(async);
-        calls.handle(_event(CallState.incoming, id: 'a', title: 'Aarav Mehta'));
-        calls.handle(_event(CallState.incoming, id: 'b', title: 'Priya Kapoor'));
-        expect(calls.displayedCallId, 'b');
-
-        calls.handle(_event(CallState.missed, id: 'b', title: 'Priya Kapoor'));
-        async.elapse(CallTiming.missed + const Duration(milliseconds: 50));
-        // The first is still ringing: it is back on the surface.
-        expect(calls.displayedCallId, 'a');
-        expect(callPill()!.autoDismissAfter, isNull);
-        calls.dispose();
+        expect(calls.liveCalls.single.id, 'meet');
+        expect(calls.liveCalls.single.connectedAt, DateTime(2026, 12, 12, 9));
       });
     });
   });
 
-  group('calling out, waiting to be let in, and joining', () {
-    test('show for five seconds, above everything, then hand back', () {
-      for (final state in [CallState.outgoing, CallState.waiting, CallState.inCall]) {
-        fakeAsync((async) {
-          setUpController(async);
-          stack
-            ..register(_other('dashboard', ActivityPriority.dashboard))
-            ..register(_other('timer-ringing', ActivityPriority.ringingEvent));
+  group('joining a call', () {
+    test('shows for five seconds, above everything, then hands back', () {
+      fakeAsync((async) {
+        setUpController(async);
+        stack
+          ..register(_other('dashboard', ActivityPriority.dashboard))
+          ..register(_other('timer-ringing', ActivityPriority.ringingEvent));
 
-          calls.handle(_event(state));
-          expect(stack.top!.id, callActivityId, reason: '$state');
-          expect(callPill()!.autoDismissAfter, CallTiming.window, reason: '$state');
-          expect(callPill()!.holdsExpanded, isFalse);
+        calls.handle(_event(CallState.inCall));
+        expect(stack.top!.id, callActivityId);
+        expect(stack.top!.priority, ActivityPriority.call);
+        expect(callPill()!.autoDismissAfter, CallTiming.window);
+        expect(callPill()!.holdCue, isTrue, reason: 'the countdown cue is on for the five-second pill');
 
-          async.elapse(const Duration(seconds: 4));
-          expect(stack.top!.id, callActivityId);
-          async.elapse(const Duration(seconds: 1, milliseconds: 50));
-          expect(stack.top!.id, 'timer-ringing', reason: '$state');
-          calls.dispose();
-        });
-      }
+        async.elapse(const Duration(seconds: 4));
+        expect(stack.top!.id, callActivityId);
+        async.elapse(const Duration(seconds: 1, milliseconds: 50));
+        expect(stack.top!.id, 'timer-ringing');
+        calls.dispose();
+      });
     });
 
-    test('the same state repeated is an update, not a new arrival', () {
+    test('the same call reported again is an update, not a new arrival', () {
       fakeAsync((async) {
         setUpController(async);
         stack.register(_other('dashboard', ActivityPriority.dashboard));
@@ -190,48 +130,34 @@ void main() {
     test('the view changing under the pill starts its five seconds over, and an update keeps what is left', () {
       fakeAsync((async) {
         setUpController(async);
-        calls.handle(_event(CallState.waiting));
+        calls.handle(_event(CallState.inCall));
         async.elapse(const Duration(seconds: 4));
         // The shell re-registers the top pill when the view changes.
         stack.register(callPill()!);
         async.elapse(const Duration(seconds: 3));
         expect(callPill(), isNotNull, reason: 'the reset gave it another full five seconds');
 
-        calls.handle(_event(CallState.waiting, title: 'Product Review'));
+        calls.handle(_event(CallState.inCall, title: 'Product Review'));
         // Two seconds were left on the restarted clock.
         expect(callPill()!.autoDismissAfter!, lessThan(const Duration(milliseconds: 2100)));
         calls.dispose();
       });
     });
 
-    test('admitted from the waiting room starts a fresh five seconds', () {
+    test('a second call takes the surface, and both keep a tile', () {
       fakeAsync((async) {
         setUpController(async);
-        calls.handle(_event(CallState.waiting, title: 'Product Review', app: 'Google Meet'));
-        async.elapse(const Duration(seconds: 4));
-        calls.handle(_event(CallState.connected, title: 'Product Review', app: 'Google Meet'));
-        expect(callPill()!.autoDismissAfter, CallTiming.window);
-
-        // Connected → in a call is one stretch: no new window.
-        async.elapse(const Duration(seconds: 2));
-        calls.handle(_event(CallState.inCall, title: 'Product Review', app: 'Google Meet'));
-        expect(callPill()!.autoDismissAfter!, lessThan(const Duration(milliseconds: 3100)));
+        calls.handle(_event(CallState.inCall, id: 'a', title: 'Aarav Mehta'));
+        calls.handle(_event(CallState.inCall, id: 'b', title: 'Priya Kapoor'));
+        expect(calls.displayedCallId, 'b');
+        expect(calls.liveCalls.map((e) => e.id), ['a', 'b']);
         calls.dispose();
       });
     });
+  });
 
-    test('are held back while a call is ringing', () {
-      fakeAsync((async) {
-        setUpController(async);
-        calls.handle(_event(CallState.incoming, id: 'ring'));
-        calls.handle(_event(CallState.inCall, id: 'other', title: 'Standup', app: 'Discord'));
-        expect(calls.displayedCallId, 'ring');
-        expect(callPill()!.autoDismissAfter, isNull);
-        calls.dispose();
-      });
-    });
-
-    test('the call ending while its pill is up gives a brief ended beat; after it handed back, nothing', () {
+  group('a call ending', () {
+    test('while its pill is up gives a brief ended beat', () {
       fakeAsync((async) {
         setUpController(async);
         stack.register(_other('dashboard', ActivityPriority.dashboard));
@@ -245,56 +171,55 @@ void main() {
 
         async.elapse(CallTiming.ended + const Duration(milliseconds: 50));
         expect(stack.top!.id, 'dashboard');
-
-        // A second call: joined, handed back after five seconds, ends much later.
-        calls.handle(_event(CallState.inCall, id: 'b'));
-        async.elapse(const Duration(seconds: 6));
-        calls.handle(_event(CallState.ended, id: 'b'));
-        expect(stack.top!.id, 'dashboard');
         calls.dispose();
       });
     });
 
-    test('Open dismisses a brief pill but never an incoming ring', () {
+    test('after its pill handed back gets a Call ended pill with its length', () {
       fakeAsync((async) {
         setUpController(async);
-        calls.handle(_event(CallState.inCall));
-        final window = callPill()!;
-        expect(window, isNotNull);
-        calls.press(_event(CallState.inCall), CallAction.open);
-        async.flushMicrotasks();
-        expect(performed.last, ('a', CallAction.open));
-        expect(callPill(), isNull);
+        stack.register(_other('dashboard', ActivityPriority.dashboard));
+        calls.handle(_event(CallState.inCall, id: 'b'));
+        async.elapse(const Duration(seconds: 6));
+        expect(stack.top!.id, 'dashboard', reason: 'the joined pill has handed back');
 
-        calls.handle(_event(CallState.incoming, id: 'ring'));
-        calls.press(_event(CallState.incoming, id: 'ring'), CallAction.open);
-        async.flushMicrotasks();
-        expect(callPill(), isNotNull);
+        async.elapse(const Duration(minutes: 5));
+        calls.handle(_event(CallState.ended, id: 'b'));
+        expect(stack.top!.id, callActivityId);
+        expect(callPill()!.autoDismissAfter, CallTiming.endedOnItsOwn);
+        // The 2.5 s Call ended pill counts down its last 1.5 s with the hairline (the 0.9 s beat does not).
+        expect(callPill()!.holdCue, isTrue);
+        expect(callPill()!.holdCueStyle.span, const Duration(milliseconds: 1500));
+
+        async.elapse(CallTiming.endedOnItsOwn + const Duration(milliseconds: 50));
+        expect(stack.top!.id, 'dashboard');
+        expect(calls.liveCalls, isEmpty);
+        calls.dispose();
+      });
+    });
+
+    test('that was never seen starting says nothing', () {
+      fakeAsync((async) {
+        setUpController(async);
+        stack.register(_other('dashboard', ActivityPriority.dashboard));
+        calls.handle(_event(CallState.ended, id: 'ghost'));
+        expect(stack.top!.id, 'dashboard');
+        expect(callPill(), isNull);
         calls.dispose();
       });
     });
   });
 
-  group('the pill surface', () {
-    test('missed and declined paint the pill like a ringing timer; the rest stay black', () {
+  group('Open', () {
+    test('performs the action and dismisses the brief pill', () {
       fakeAsync((async) {
         setUpController(async);
-        calls.handle(_event(CallState.incoming));
-        expect(callPill()!.surface, isNull);
-        calls.handle(_event(CallState.missed));
-        expect(callPill()!.surface!.background, CallColors.missedSurface);
-        expect(callPill()!.surface!.edge, CallColors.missedEdge);
-        calls.dispose();
-      });
-    });
-
-    test('the countdown cue is on for the five-second pills and off for the beats', () {
-      fakeAsync((async) {
-        setUpController(async);
-        calls.handle(_event(CallState.outgoing));
-        expect(callPill()!.holdCue, isTrue);
-        calls.handle(_event(CallState.incoming, id: 'b'));
-        expect(callPill()!.holdCue, isFalse);
+        calls.handle(_event(CallState.inCall));
+        expect(callPill(), isNotNull);
+        calls.press(_event(CallState.inCall), CallAction.open);
+        async.flushMicrotasks();
+        expect(performed.last, ('a', CallAction.open));
+        expect(callPill(), isNull);
         calls.dispose();
       });
     });
@@ -304,7 +229,7 @@ void main() {
     test('reads what native sends and fills in the defaults', () {
       final e = CallEvent.fromMap({
         'id': 'zoom:1',
-        'state': 'waiting',
+        'state': 'inCall',
         'appName': 'Zoom',
         'appId': 'us.zoom.xos',
         'title': '  Product Review ',
@@ -312,21 +237,24 @@ void main() {
         'connectedAtMs': 1000,
         'actions': ['open', 'leave', 'bogus'],
       })!;
-      expect(e.state, CallState.waiting);
+      expect(e.state, CallState.inCall);
       expect(e.title, 'Product Review');
       expect(e.isVideo, isTrue);
       expect(e.connectedAt, DateTime.fromMillisecondsSinceEpoch(1000));
-      expect(e.actions, {CallAction.open, CallAction.leave});
+      expect(e.actions, {CallAction.open}, reason: 'only Open exists');
 
-      final bare = CallEvent.fromMap({'id': 'x', 'state': 'incoming', 'appName': 'FaceTime'})!;
+      final bare = CallEvent.fromMap({'id': 'x', 'state': 'ended', 'appName': 'FaceTime'})!;
       expect(bare.title, isNull);
       expect(bare.actions, {CallAction.open});
     });
 
-    test('ignores anything that is not a call', () {
+    test('ignores anything that is not a call, and the states that no longer exist', () {
       expect(CallEvent.fromMap('nope'), isNull);
       expect(CallEvent.fromMap({'id': 'x', 'state': 'dancing', 'appName': 'Zoom'}), isNull);
-      expect(CallEvent.fromMap({'state': 'incoming', 'appName': 'Zoom'}), isNull);
+      expect(CallEvent.fromMap({'state': 'inCall', 'appName': 'Zoom'}), isNull);
+      for (final gone in ['incoming', 'outgoing', 'waiting', 'connected', 'missed', 'declined']) {
+        expect(CallEvent.fromMap({'id': 'x', 'state': gone, 'appName': 'Zoom'}), isNull, reason: gone);
+      }
     });
   });
 }

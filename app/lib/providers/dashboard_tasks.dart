@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'audio_route_provider.dart';
+import 'call_provider.dart';
 import 'clock_awareness_provider.dart';
 import 'download_provider.dart';
 import 'now_playing_provider.dart';
@@ -83,7 +84,7 @@ class TileCorners extends InheritedWidget {
       bottomLeft != old.bottomLeft || bottomRight != old.bottomRight || stackedMedia != old.stackedMedia;
 }
 
-enum DashboardTaskKind { nowPlaying, download, downloadDone, timer, stopwatch }
+enum DashboardTaskKind { nowPlaying, download, downloadDone, timer, stopwatch, call }
 
 /// Something ongoing that the dashboard shows alongside the normal stats.
 /// Time-bound tasks (a transfer, a timer, a stopwatch) can take the collapsed
@@ -193,6 +194,23 @@ class StopwatchTask extends DashboardTask {
   int get rank => 2;
 }
 
+/// A call or meeting that is going on. It stays on the dashboard for as long as the call lasts;
+/// the call pill itself only holds the surface for a few seconds.
+class CallTask extends DashboardTask {
+  const CallTask({required super.startedAt, required this.event});
+
+  final CallEvent event;
+
+  @override
+  String get id => 'call:${event.id}';
+  @override
+  DashboardTaskKind get kind => DashboardTaskKind.call;
+
+  /// Right after an imminent timer: someone is on the other end.
+  @override
+  int get rank => 1;
+}
+
 /// Most important first; within a rank, the most recently started first.
 List<DashboardTask> sortTasks(Iterable<DashboardTask> tasks) {
   final list = tasks.toList();
@@ -206,6 +224,7 @@ List<DashboardTask> sortTasks(Iterable<DashboardTask> tasks) {
 void _ignoreHover(DownloadDoneTask task, bool hovering) {}
 void _ignoreDone(DownloadDoneTask task) {}
 void _ignoreTask(DashboardTask task, Rect tile) {}
+void _ignoreCall(CallTask task, CallAction action) {}
 
 /// What a tile can ask the shell to do. Transfers, Now Playing and the
 /// stopwatch call their own control classes directly; only the timer's
@@ -219,6 +238,7 @@ class DashboardActions {
     this.onDownloadDoneHover = _ignoreHover,
     this.onDownloadDoneDismiss = _ignoreDone,
     this.onTaskTap = _ignoreTask,
+    this.onCallAction = _ignoreCall,
   });
 
   /// Call after any button press so the 5 s auto-collapse clock restarts.
@@ -242,6 +262,9 @@ class DashboardActions {
   /// [tile] is the tile's rectangle inside the 348 × 124 canvas, so the card
   /// it opens can grow out of that spot.
   final void Function(DashboardTask task, Rect tile) onTaskTap;
+
+  /// The call tile's Open button (a click on the tile itself is Open).
+  final void Function(CallTask task, CallAction action) onCallAction;
 
   static final DashboardActions none = DashboardActions(
     onInteraction: () {},
