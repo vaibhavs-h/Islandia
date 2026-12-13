@@ -87,7 +87,12 @@ final class NowPlayingAdapter {
     // thread, so no separate locking is needed either.
     pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
       let data = handle.availableData
-      guard !data.isEmpty else { return }
+      guard !data.isEmpty else {
+        // End of file: the process is gone. Stop reading, or macOS calls this handler again and
+        // again with nothing in it, which pins a CPU core.
+        handle.readabilityHandler = nil
+        return
+      }
       DispatchQueue.main.async {
         self?.consume(data)
       }
