@@ -18,6 +18,8 @@ import 'call_provider.dart';
 ///  - `app`: the app's name (leave out, with no name, for "Call in progress")
 ///  - `video`: 1 for a video call
 ///  - `since`: seconds ago the call connected, for the running length
+///  - `screenshot`: the path of an image to treat as a screenshot that was just taken
+///  - `hover`: 1 | 0, to move the pointer onto or off the pill (the same path a real pointer takes)
 ///  - `view`: expanded | collapsed, to open or close the island before the state plays
 class CallSimulator {
   CallSimulator._();
@@ -25,7 +27,12 @@ class CallSimulator {
   static const int port = 48877;
   static HttpServer? _server;
 
-  static Future<void> start(void Function(CallEvent event) emit, {void Function(bool expanded)? setView}) async {
+  static Future<void> start(
+    void Function(CallEvent event) emit, {
+    void Function(bool expanded)? setView,
+    void Function(String path)? onScreenshot,
+    void Function(bool hovering)? setHover,
+  }) async {
     if (!kDebugMode || _server != null) return;
     try {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -43,6 +50,20 @@ class CallSimulator {
         }
         final view = params['view'];
         if (view == 'expanded' || view == 'collapsed') setView?.call(view == 'expanded');
+        final hover = params['hover'];
+        if (hover == '1' || hover == '0') setHover?.call(hover == '1');
+        final screenshot = params['screenshot'];
+        if (screenshot != null && onScreenshot != null) {
+          onScreenshot(screenshot);
+          request.response.write('ok screenshot\n');
+          await request.response.close();
+          return;
+        }
+        if (hover != null && params['state'] == null) {
+          request.response.write('ok hover\n');
+          await request.response.close();
+          return;
+        }
         final event = _parse(params);
         if (event == null) {
           request.response

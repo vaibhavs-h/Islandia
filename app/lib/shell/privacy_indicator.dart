@@ -25,6 +25,8 @@ class PrivacyIndicatorController {
     required TickerProvider vsync,
     this.prominentDuration = defaultProminentDuration,
     this.briefDotDuration = const Duration(seconds: 2),
+    this.momentaryWithin = Duration.zero,
+    this.momentaryHold = const Duration(seconds: 12),
   }) : dotTransition = AnimationController(
          vsync: vsync,
          // Slower than the expand/collapse motion on purpose — this is a
@@ -43,7 +45,16 @@ class PrivacyIndicatorController {
   /// short enough to clearly read as a one-off rather than the ongoing
   /// presence the persistent dot otherwise means.
   final Duration briefDotDuration;
+
+  /// A signal that is on and off again within this time is momentary (a screenshot). Its banner then stays up
+  /// until [release] is called (the screenshot pill taking over), or [momentaryHold] has passed, rather than
+  /// for the usual prominent window. Zero (the default) turns this off.
+  final Duration momentaryWithin;
+  final Duration momentaryHold;
   final AnimationController dotTransition;
+
+  Timer? _momentaryTimer;
+  bool _holdingForRelease = false;
 
   Timer? _prominentTimer;
   Timer? _briefDotTimer;
@@ -75,27 +86,26 @@ class PrivacyIndicatorController {
       _showingBanner = true;
       _endedDuringBanner = false;
       _prominentTimer?.cancel();
+      _holdingForRelease = false;
+      if (momentaryWithin > Duration.zero) _momentaryTimer = Timer(momentaryWithin, () => _momentaryTimer = null);
       stack.register(buildActivity());
       dotTransition.value = 0;
-      _prominentTimer = Timer(prominentDuration, () {
-        _showingBanner = false;
-        stack.remove(activityId);
-        dotTransition.forward();
-        if (_endedDuringBanner) {
-          // The source already stopped: the dot is only a trailing cue, held
-          // for a short, perceptible time.
-          _endedDuringBanner = false;
-          _briefDotTimer = Timer(briefDotDuration, () {
-            _briefDotTimer = null;
-            dotTransition.reverse();
-          });
-        }
-      });
+      _prominentTimer = Timer(prominentDuration, _endBanner);
     } else {
       if (!_active) return;
       _active = false;
 
-      if (_showingBanner) {
+      final momentary = _momentaryTimer?.isActive ?? false;
+      _momentaryTimer?.cancel();
+      _momentaryTimer = null;
+      if (_showingBanner && momentary) {
+        // On and off again at once: a screenshot. The banner stays until whatever the screenshot becomes (its
+        // pill) takes over, instead of timing out while macOS is still showing its own preview.
+        _endedDuringBanner = true;
+        _holdingForRelease = true;
+        _prominentTimer?.cancel();
+        _prominentTimer = Timer(momentaryHold, _endBanner);
+      } else if (_showingBanner) {
         // Ending before the banner's own window closed on its own — a
         // screenshot's underlying signal can be on and off again in
         // single-digit milliseconds. The banner still gets its full window
@@ -110,7 +120,33 @@ class PrivacyIndicatorController {
     }
   }
 
+  /// The banner's window is over: it steps aside for the dot (briefly, when the signal had already stopped).
+  void _endBanner() {
+    _holdingForRelease = false;
+    _showingBanner = false;
+    stack.remove(activityId);
+    dotTransition.forward();
+    if (_endedDuringBanner) {
+      // The source already stopped: the dot is only a trailing cue, held
+      // for a short, perceptible time.
+      _endedDuringBanner = false;
+      _briefDotTimer = Timer(briefDotDuration, () {
+        _briefDotTimer = null;
+        dotTransition.reverse();
+      });
+    }
+  }
+
+  /// What a momentary signal was waiting for has happened (the screenshot's pill is up): the banner ends now.
+  /// Does nothing for any other banner.
+  void release() {
+    if (!_holdingForRelease) return;
+    _prominentTimer?.cancel();
+    _endBanner();
+  }
+
   void dispose() {
+    _momentaryTimer?.cancel();
     _prominentTimer?.cancel();
     _briefDotTimer?.cancel();
     dotTransition.dispose();

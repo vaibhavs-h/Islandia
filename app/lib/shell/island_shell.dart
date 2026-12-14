@@ -36,6 +36,8 @@ import '../providers/now_playing_provider.dart';
 import '../providers/now_playing_visibility_gate.dart';
 import '../providers/screen_capture_activity.dart';
 import '../providers/screen_capture_activity_provider.dart';
+import '../providers/screenshot_activity.dart';
+import '../providers/screenshot_provider.dart';
 import '../providers/shelf_activity.dart';
 import '../providers/shelf_provider.dart';
 import '../providers/weather_activity.dart';
@@ -43,6 +45,7 @@ import '../providers/weather_provider.dart';
 import '../providers/wifi_connection_activity.dart';
 import '../providers/wifi_connection_provider.dart';
 import 'island_window_channel.dart';
+import 'perimeter_timer.dart';
 import 'motion.dart';
 import 'motion_widgets.dart';
 import 'pill_geometry.dart';
@@ -108,6 +111,15 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   static const Duration _autoCollapseDelay = Duration(seconds: 5);
 
+  /// The screenshot's expanded card folds back sooner: it is a glance-and-grab card that is not worth keeping
+  /// open once the pointer has left it.
+  static const Duration _screenshotCollapseDelay = Duration(seconds: 2);
+
+  /// How long the pointer has to stay on the Shelf or the screenshot before it opens, so a pointer that is only
+  /// passing through (on its way to the menu bar) does not open it.
+  static const Duration _hoverIntent = Duration(milliseconds: 110);
+  Timer? _hoverIntentTimer;
+
   final ActivityStack _stack = ActivityStack();
   final FocusNode _focusNode = FocusNode(debugLabel: 'IslandShell');
   // Paused music or video stays on the dashboard for a minute before it goes.
@@ -167,6 +179,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     buildActivity: buildScreenCaptureActivity,
     stack: _stack,
     vsync: this,
+    // A screenshot switches this on and off again at once: its banner stays until the screenshot pill takes
+    // over (when macOS has written the file), instead of timing out first.
+    momentaryWithin: const Duration(milliseconds: 400),
   );
 
   /// Calls and meetings from any app or browser tab: the one tier above every
@@ -295,6 +310,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   StreamSubscription<WeatherSnapshot>? _weatherSubscription;
   StreamSubscription<CalamityAlert>? _calamityAlertSubscription;
   StreamSubscription<ShelfSnapshot>? _shelfSubscription;
+
+  /// The screenshot pill: whether a screenshot is on it, which one (a new name is a new arrival that
+  /// starts its time over) and how long it holds the surface (see [ScreenshotTiming]).
+  StreamSubscription<ScreenshotSnapshot>? _screenshotSubscription;
+  bool _screenshotHeld = false;
+
+  /// The last live reading (what the closing beat is drawn from) and whether that beat is playing.
+  ScreenshotSnapshot? _lastScreenshot;
+  bool _screenshotExiting = false;
+  String? _screenshotName;
+  Duration _screenshotWindow = ScreenshotTiming.standalone;
   StreamSubscription<DownloadEvent>? _downloadSubscription;
 
   List<DownloadTransfer> _downloadTransfers = const [];
@@ -348,6 +374,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// How the call pill is involved in the swap that is playing, if it is (see [_CallSwap]).
   _CallSwap _callSwap = _CallSwap.none;
   bool _lastCallEnded = false;
+
+  /// The screenshot pill is handing back to what was under it: its content lifts away while that rises.
+  bool _screenshotLeave = false;
 
   /// Whether the swap in flight covers what was showing (something more
   /// important arrived), uncovers it (that thing ended), or is a plain swap.
@@ -413,8 +442,10 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _wifiConnectionSubscription?.cancel();
     _weatherSubscription?.cancel();
     _calamityAlertSubscription?.cancel();
+    _hoverIntentTimer?.cancel();
     _shelfHoverGuardTimer?.cancel();
     _shelfSubscription?.cancel();
+    _screenshotSubscription?.cancel();
     _downloadSubscription?.cancel();
     for (final t in _doneTimers.values) {
       t.cancel();
@@ -483,11 +514,20 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _callSubscription = CallProvider.updates.listen(_calls.handle);
     // Debug builds only: `curl 'localhost:48877/?state=incoming&name=Aarav Mehta&app=FaceTime'`
     // plays any call state without a real call (see call_simulator.dart).
-    CallSimulator.start(_calls.handle, setView: _simulateView);
+    CallSimulator.start(
+      _calls.handle,
+      setView: _simulateView,
+      onScreenshot: ScreenshotControl.ingest,
+      setHover: (on) => on ? _handleHoverEnter() : _handleHoverExit(),
+    );
 
     _microphoneActivitySubscription = MicrophoneActivityProvider.updates.listen(_microphoneIndicator.handle);
     _cameraActivitySubscription = CameraActivityProvider.updates.listen(_cameraIndicator.handle);
-    _screenCaptureActivitySubscription = ScreenCaptureActivityProvider.updates.listen(_screenCaptureIndicator.handle);
+    _screenCaptureActivitySubscription = ScreenCaptureActivityProvider.updates.listen((active) {
+      _screenCaptureIndicator.handle(active);
+      // A capture may be a screenshot: its picture shows up in the screenshot folder a moment later.
+      if (active) unawaited(ScreenshotControl.lookForNew());
+    });
 
     _clockAwarenessSubscription = ClockAwarenessProvider.updates.listen((snapshot) {
       _lastClockAwarenessSnapshot = snapshot;
@@ -583,9 +623,57 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
       }
     });
 
+    // A new screenshot covers whatever is up (the Shelf for 5 seconds if it is holding something, anything
+    // else for 30) and the stack hands back afterwards; the copy it holds goes when it leaves (see
+    // _onStackChanged). A drop back on the island or a drag-out ends it at once.
+    _screenshotSubscription = ScreenshotProvider.updates.listen((snapshot) {
+      if (snapshot.isNone) {
+        // Handed to another app or deleted: the pill plays a short closing beat (a check, the bin closing)
+        // before it goes; anything else (the time ran out, Show in Finder) just takes it off.
+        final last = _lastScreenshot;
+        final how = switch (snapshot.reason) {
+          ScreenshotGoneReason.draggedOut => ScreenshotExit.draggedOut,
+          ScreenshotGoneReason.deleted => ScreenshotExit.deleted,
+          null => null,
+        };
+        if (how != null && last != null && _screenshotHeld) {
+          _screenshotExiting = true;
+          _stack.register(buildScreenshotActivity(last.leaving(how), window: ScreenshotTiming.standalone));
+          return;
+        }
+        _dropScreenshot();
+        return;
+      }
+      _lastScreenshot = snapshot;
+      _screenshotExiting = false;
+      if (!_screenshotHeld || snapshot.name != _screenshotName) {
+        _screenshotHeld = true;
+        _screenshotName = snapshot.name;
+        _screenshotWindow = _shelfItemName != null ? ScreenshotTiming.overShelf : ScreenshotTiming.standalone;
+      }
+      _stack.register(buildScreenshotActivity(snapshot, window: _screenshotWindow));
+      // The pill is up, covering the screen-capture banner: the banner is done (it does not come back when the
+      // pill ends).
+      _screenCaptureIndicator.release();
+    });
+
     if (!mounted) return;
     setState(() => _screen = screen);
     await _applyFrame(animated: false);
+  }
+
+  /// The screenshot is gone (dragged out, deleted, or its copy cleared): take its pill off, and fold the
+  /// island back if that pill was what it had open.
+  void _dropScreenshot() {
+    _screenshotExiting = false;
+    _lastScreenshot = null;
+    _screenshotHeld = false;
+    _screenshotName = null;
+    final wasShowing = _stack.top?.id == screenshotActivityId;
+    _stack.remove(screenshotActivityId);
+    if (wasShowing && (_state == LifecycleState.expanded || _state == LifecycleState.interactive)) {
+      _collapse();
+    }
   }
 
   /// The actual "the Shelf is really gone now" step — removes it from the
@@ -1076,14 +1164,25 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     );
     _startDoneTimer(key, _downloadDoneHold);
     _refreshDashboardTasks();
-    // The standalone "complete" card, at the alert tier, as before.
-    final card = buildDownloadCompleteActivity(
+    // The standalone "complete" card, at the alert tier, as before. Pressing its Show in Finder ends it (and the
+    // finished tile) a moment later, as for a screenshot: the user has gone to Finder.
+    late final Activity card;
+    card = buildDownloadCompleteActivity(
       name: name,
       operation: operation,
       path: path,
       sizeBytes: sizeBytes,
       kind: kind,
       onControlPressed: _touchStandalone,
+      onRevealed: () {
+        if (!mounted) return;
+        _removeDone(key);
+        final wasShowing = _stack.top?.id == card.id;
+        _stack.remove(card.id);
+        if (wasShowing && (_state == LifecycleState.expanded || _state == LifecycleState.interactive)) {
+          _collapse();
+        }
+      },
     );
     _latestDownloadComplete = card;
     _stack.register(card);
@@ -1160,6 +1259,14 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
 
   void _onStackChanged() {
     _trackAlertDeadline();
+    // The screenshot's time ran out: its copy is deleted. (A drag-out or a drop back already cleared it.)
+    if (_screenshotHeld && !_stack.entries.any((a) => a.id == screenshotActivityId)) {
+      _screenshotHeld = false;
+      _screenshotExiting = false;
+      _lastScreenshot = null;
+      _screenshotName = null;
+      unawaited(ScreenshotControl.clear());
+    }
     setState(() {});
     // The Shelf coming back to the top under a pointer that never left (an
     // alert covering it just ended) opens it, as hovering would have.
@@ -1205,14 +1312,31 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     _isHovering = true;
     _holdForPointer();
     if (_stack.top?.id == 'shelf') {
-      if (!_shelfHoverGuard && (_state == LifecycleState.collapsed || _state == LifecycleState.hover)) {
-        _expand();
-      }
+      if (!_shelfHoverGuard) _expandAfterHoverIntent('shelf');
+      return;
+    }
+    // A screenshot opens the same way: pointing at it is enough, no click. (No guard is needed: it is
+    // taken with the pointer somewhere else, unlike a drop onto the Shelf.)
+    if (_stack.top?.id == screenshotActivityId) {
+      _expandAfterHoverIntent(screenshotActivityId);
       return;
     }
     if (_state == LifecycleState.collapsed) {
       setState(() => _state = LifecycleState.hover);
     }
+  }
+
+  /// Opens the Shelf or the screenshot once the pointer has rested on it for [_hoverIntent]; leaving earlier
+  /// cancels it.
+  void _expandAfterHoverIntent(String id) {
+    if (_state != LifecycleState.collapsed && _state != LifecycleState.hover) return;
+    _hoverIntentTimer?.cancel();
+    _hoverIntentTimer = Timer(_hoverIntent, () {
+      _hoverIntentTimer = null;
+      if (!mounted || !_isHovering || _stack.top?.id != id) return;
+      if (id == 'shelf' && _shelfHoverGuard) return;
+      if (_state == LifecycleState.collapsed || _state == LifecycleState.hover) _expand();
+    });
   }
 
   /// A file has just landed: the pointer is already on the pill, so this
@@ -1224,6 +1348,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   }
 
   void _handleHoverExit() {
+    _hoverIntentTimer?.cancel();
+    _hoverIntentTimer = null;
     _shelfHoverGuard = false;
     _shelfHoverGuardTimer?.cancel();
     _isHovering = false;
@@ -1307,6 +1433,9 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   void _restartAlertClock({bool acknowledge = false}) {
     final top = _stack.top;
     if (top != null && top.autoDismissAfter != null) {
+      // A screenshot's countdown runs on its own: neither opening or folding the card nor the pointer resting
+      // on it or leaving it holds it or starts it over.
+      if (top.id == screenshotActivityId) return;
       _stack.register(top);
       if (acknowledge) setState(() => _alertNudge++);
     }
@@ -1331,7 +1460,8 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   /// correctly with nothing else needing to reschedule it in the meantime.
   void _startAutoCollapseTimer() {
     _autoCollapseTimer?.cancel();
-    _autoCollapseTimer = Timer(_autoCollapseDelay, () {
+    final delay = _stack.top?.id == screenshotActivityId ? _screenshotCollapseDelay : _autoCollapseDelay;
+    _autoCollapseTimer = Timer(delay, () {
       if (_state != LifecycleState.expanded) return;
       if (_isHovering) {
         _startAutoCollapseTimer();
@@ -1459,6 +1589,20 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
     // See _topIdGeneration's doc comment — this, not top.id alone, is what
     // AnimatedSwitcher below keys its children on.
     final entryKey = ValueKey('${top.id}#$_topIdGeneration');
+    // An activity whose two views are one layout that moves between them gets ONE layer for the whole
+    // expand and collapse (see Activity.morphBuilder), eased like the expand itself.
+    final morph = top.morphBuilder;
+    if (morph != null) {
+      final raw = _contentTransition.value;
+      final eased = (_contentTransition.status == AnimationStatus.reverse ? kCurveCollapse : kCurveExpand).transform(
+        raw,
+      );
+      return AnimatedSwitcher(
+        duration: IslandMotion.activitySwapDuration,
+        transitionBuilder: _swapTransitionBuilder,
+        child: KeyedSubtree(key: entryKey, child: _sizedOverlay(morph(context, eased), _lastExpandedContentSize)),
+      );
+    }
     return Stack(
       alignment: Alignment.topCenter,
       children: [
@@ -1545,8 +1689,11 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
   Widget _swapTransitionBuilder(Widget child, Animation<double> animation) {
     final kind = _swapKind;
     final callSwap = _callSwap;
+    final screenshotLeave = _screenshotLeave;
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (kind == _SwapKind.plain || reduce) {
+    if (reduce) return _sequentialFadeTransitionBuilder(child, animation);
+    if (screenshotLeave) return _screenshotLeaveTransitionBuilder(child, animation);
+    if (kind == _SwapKind.plain) {
       return _sequentialFadeTransitionBuilder(child, animation);
     }
     if (callSwap == _CallSwap.handoff || callSwap == _CallSwap.endedIn) {
@@ -1610,6 +1757,36 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
               scale: kind == _SwapKind.cover ? 0.96 + 0.04 * move : (call ? 0.94 : 0.93) + (call ? 0.06 : 0.07) * move,
               child: child,
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The screenshot pill handing back: its content lifts up and away (8 px, a little smaller, fading in 150 ms)
+  /// while what was under it rises from slightly behind (from 55 ms, over 240 ms, no bounce).
+  Widget _screenshotLeaveTransitionBuilder(Widget child, Animation<double> animation) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        if (animation.status == AnimationStatus.reverse) {
+          final t = kCurveCollapse.transform((((1.0 - animation.value) * _swapTotalMs) / 150).clamp(0.0, 1.0));
+          return Opacity(
+            opacity: 1.0 - t,
+            child: Transform.translate(
+              offset: Offset(0, -8 * t),
+              child: Transform.scale(scale: 1.0 - 0.04 * t, child: child),
+            ),
+          );
+        }
+        final p = ((animation.value * _swapTotalMs - 55) / 240).clamp(0.0, 1.0);
+        final rise = kCurveExpand.transform(p);
+        return Opacity(
+          opacity: p,
+          child: Transform.translate(
+            offset: Offset(0, 4 * (1 - rise)),
+            child: Transform.scale(scale: 0.94 + 0.06 * rise, child: child),
           ),
         );
       },
@@ -1776,6 +1953,7 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
           : _SwapKind.plain;
       final wasCall = _lastTopId == callActivityId;
       final nowCall = top?.id == callActivityId;
+      _screenshotLeave = _lastTopId == screenshotActivityId && top?.id != screenshotActivityId && top != null;
       _callSwap = _CallSwap.none;
       if (wasCall && !nowCall && top != null) {
         _callSwap = _lastCallEnded ? _CallSwap.leave : _CallSwap.handoff;
@@ -1882,6 +2060,17 @@ class _IslandShellState extends State<IslandShell> with TickerProviderStateMixin
                                 (top.autoDismissAfter != null && top.autoDismissAfter! <= const Duration(seconds: 3)
                                     ? top.autoDismissAfter
                                     : null),
+                          ),
+                        ),
+                      // The screenshot's countdown: a line round the pill's border that shrinks with its time (it keeps
+                      // draining while the pointer is on the pill; absent during a drag, which stops the clock).
+                      if (top != null &&
+                          top.id == screenshotActivityId &&
+                          top.autoDismissAfter != null &&
+                          !_screenshotExiting)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: PerimeterTimer(deadline: _alertDeadline, total: top.autoDismissAfter!, held: false),
                           ),
                         ),
                       // A ringing timer/alarm gets a thin red

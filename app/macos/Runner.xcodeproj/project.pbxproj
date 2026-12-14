@@ -50,6 +50,7 @@
 		8BA7834FE7BEE59CBD84AC8D /* ClockStopwatchController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4F4B6DE7FB282ADC417593 /* ClockStopwatchController.swift */; };
 		964BD7533E46D21EDF0022E6 /* ClockUIController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F2F3FE16DF6BBB4E0DE2E1 /* ClockUIController.swift */; };
 		B1B2C3D4E5F60718293A4B6C /* ShelfCopier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F60718293A4B6D /* ShelfCopier.swift */; };
+		C1C2D3E4F5061728394A5B6C /* ScreenshotChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C2D3E4F5061728394A5B6D /* ScreenshotChannel.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* RingingNotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* RingingNotificationController.swift */; };
 		C89DBDAD20E5D5CCAB14DA75 /* ClockTimerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5792DD0D2A7F83C4E1362303 /* ClockTimerController.swift */; };
 		CBBC5CF9C4122454EA3228E1 /* ClockPreferencesReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D31CDEE132EB2C66F0409B5 /* ClockPreferencesReader.swift */; };
@@ -125,6 +126,7 @@
 		33E5194F232828860026EE4D /* AppInfo.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppInfo.xcconfig; sourceTree = "<group>"; };
 		44327075CDB2C4C1B1C1220E /* BluetoothClassicChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BluetoothClassicChannel.swift; sourceTree = "<group>"; };
 		B1B2C3D4E5F60718293A4B6D /* ShelfCopier.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShelfCopier.swift; sourceTree = "<group>"; };
+		C1C2D3E4F5061728394A5B6D /* ScreenshotChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreenshotChannel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* RingingNotificationController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingingNotificationController.swift; sourceTree = "<group>"; };
 		5792DD0D2A7F83C4E1362303 /* ClockTimerController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClockTimerController.swift; sourceTree = "<group>"; };
 		6E4F4B6DE7FB282ADC417593 /* ClockStopwatchController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClockStopwatchController.swift; sourceTree = "<group>"; };
@@ -265,6 +267,7 @@
 				5792DD0D2A7F83C4E1362303 /* ClockTimerController.swift */,
 				A1B2C3D4E5F60718293A4B5D /* RingingNotificationController.swift */,
 				B1B2C3D4E5F60718293A4B6D /* ShelfCopier.swift */,
+				C1C2D3E4F5061728394A5B6D /* ScreenshotChannel.swift */,
 				CA14000000000000000000B1 /* LockCardView.swift */,
 				CA15000000000000000000B1 /* LockCardChannel.swift */,
 				CA13000000000000000000B1 /* LockScreenCard.swift */,
@@ -500,6 +503,7 @@
 				C89DBDAD20E5D5CCAB14DA75 /* ClockTimerController.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* RingingNotificationController.swift in Sources */,
 				B1B2C3D4E5F60718293A4B6C /* ShelfCopier.swift in Sources */,
+				C1C2D3E4F5061728394A5B6C /* ScreenshotChannel.swift in Sources */,
 				CA14000000000000000000A1 /* LockCardView.swift in Sources */,
 				CA15000000000000000000A1 /* LockCardChannel.swift in Sources */,
 				CA13000000000000000000A1 /* LockScreenCard.swift in Sources */,

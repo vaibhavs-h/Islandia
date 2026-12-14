@@ -32,6 +32,7 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   private let weatherChannel = WeatherChannel()
   private let calamityAlertChannel = CalamityAlertChannel()
   private let shelfChannel = ShelfChannel()
+  private let screenshotChannel = ScreenshotChannel()
   private let downloadProgressChannel = DownloadProgressChannel()
   private let callActivityChannel = CallActivityChannel()
   private let lockCardChannel = LockCardChannel()
@@ -77,6 +78,7 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
     weatherChannel.register(on: flutterViewController)
     calamityAlertChannel.register(on: flutterViewController)
     shelfChannel.register(on: flutterViewController)
+    screenshotChannel.register(on: flutterViewController)
     downloadProgressChannel.register(on: flutterViewController)
     callActivityChannel.register(on: flutterViewController)
     lockCardChannel.register(on: flutterViewController)
@@ -131,15 +133,19 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
   // doc comment for why the protocol conformance has to live here at all.
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    shelfChannel.draggingEntered(sender)
+    if screenshotChannel.owns(sender) { return screenshotChannel.draggingOperation(sender) }
+    return shelfChannel.draggingEntered(sender)
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    shelfChannel.draggingUpdated(sender)
+    if screenshotChannel.owns(sender) { return screenshotChannel.draggingOperation(sender) }
+    return shelfChannel.draggingUpdated(sender)
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    shelfChannel.performDragOperation(sender)
+    // The pill's own screenshot dropped back on the island is a delete, not a drop for the Shelf to keep.
+    if screenshotChannel.owns(sender) { return screenshotChannel.performDragOperation(sender) }
+    return shelfChannel.performDragOperation(sender)
   }
 
   /// A rough first-paint fallback before Dart's own bootstrap fetches real

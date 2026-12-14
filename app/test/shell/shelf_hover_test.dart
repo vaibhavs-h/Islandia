@@ -132,4 +132,22 @@ void main() {
     expect(expanded(tester), isFalse);
     expect(find.text('report.pdf'), findsOneWidget);
   });
+
+  testWidgets('a pointer that only passes through does not open the Shelf', (tester) async {
+    await boot(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(-1, -1));
+
+    await drop(tester);
+    // Away, then a brief pass over it: no dwell, no opening.
+    await mouse.moveTo(tester.getCenter(find.text('report.pdf')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await mouse.moveTo(const Offset(-1, -1));
+    await tester.pump(const Duration(milliseconds: 100));
+    await mouse.moveTo(tester.getCenter(find.text('report.pdf')));
+    await tester.pump(const Duration(milliseconds: 40));
+    await mouse.moveTo(const Offset(-1, -1));
+    await settleOpen(tester);
+    expect(expanded(tester), isFalse);
+  });
 }

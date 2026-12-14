@@ -67,6 +67,74 @@ void main() {
       });
     });
 
+    group('a momentary signal (a screenshot) holds its banner until released', () {
+      PrivacyIndicatorController build(ActivityStack stack) => PrivacyIndicatorController(
+        activityId: 'test-activity',
+        buildActivity: _activity,
+        stack: stack,
+        vsync: const TestVSync(),
+        momentaryWithin: const Duration(milliseconds: 400),
+        momentaryHold: const Duration(seconds: 12),
+      );
+
+      test('on and off at once: the banner outlives the usual 5 seconds and ends when released, leaving a brief dot', () {
+        fakeAsync((async) {
+          final stack = ActivityStack();
+          final controller = build(stack);
+          controller.handle(true);
+          async.elapse(const Duration(milliseconds: 20));
+          controller.handle(false);
+          async.elapse(const Duration(seconds: 7));
+          expect(stack.top?.id, 'test-activity', reason: 'still up: the screenshot pill has not taken over yet');
+          controller.release();
+          expect(stack.top, isNull, reason: 'released: the banner is gone at once');
+          expect(controller.dotTransition.status, AnimationStatus.forward, reason: 'the dot follows');
+          async.elapse(const Duration(seconds: 3));
+          expect(controller.dotTransition.status, AnimationStatus.dismissed, reason: 'and goes after its brief hold');
+          controller.dispose();
+        });
+      });
+
+      test('if nothing releases it, it still ends after the hold', () {
+        fakeAsync((async) {
+          final stack = ActivityStack();
+          final controller = build(stack);
+          controller.handle(true);
+          controller.handle(false);
+          async.elapse(const Duration(seconds: 11));
+          expect(stack.top?.id, 'test-activity');
+          async.elapse(const Duration(seconds: 2));
+          expect(stack.top, isNull);
+          controller.dispose();
+        });
+      });
+
+      test('a signal that stays on (a recording) keeps the normal 5 second banner and is not released early', () {
+        fakeAsync((async) {
+          final stack = ActivityStack();
+          final controller = build(stack);
+          controller.handle(true);
+          async.elapse(const Duration(seconds: 2));
+          controller.handle(false);
+          controller.release();
+          expect(stack.top?.id, 'test-activity', reason: 'release does nothing for a banner that is not waiting');
+          async.elapse(const Duration(seconds: 4));
+          expect(stack.top, isNull, reason: 'the usual 5 seconds');
+          controller.dispose();
+        });
+      });
+
+      test('release with nothing waiting does nothing', () {
+        fakeAsync((async) {
+          final stack = ActivityStack();
+          final controller = build(stack);
+          controller.release();
+          expect(stack.top, isNull);
+          controller.dispose();
+        });
+      });
+    });
+
     test('a flicker back on right after a brief one re-shows the banner', () {
       fakeAsync((async) {
         final stack = ActivityStack();
