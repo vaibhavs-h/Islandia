@@ -21,6 +21,12 @@ final class LockCardChannel: NSObject {
     model.onCommand = { [weak channel] command in
       channel?.invokeMethod("command", arguments: command.rawValue)
     }
+    model.onSeek = { [weak channel] seconds in
+      channel?.invokeMethod("command", arguments: ["kind": "seek", "seconds": seconds])
+    }
+    model.onSpeed = { [weak channel] rate in
+      channel?.invokeMethod("command", arguments: ["kind": "speed", "rate": rate])
+    }
     channel.setMethodCallHandler { call, result in
       switch call.method {
       case "update":
@@ -55,6 +61,7 @@ final class LockCardChannel: NSObject {
       model.title = title
       model.artist = artist
       model.sourceName = appName(forBundle: bundle)
+      model.isSpokenWord = map["spokenWord"] as? Bool ?? false
       model.isPlaying = map["isPlaying"] as? Bool ?? false
       model.elapsed = (map["elapsed"] as? NSNumber)?.doubleValue ?? 0
       model.duration = (map["duration"] as? NSNumber)?.doubleValue
@@ -72,8 +79,10 @@ final class LockCardChannel: NSObject {
         model.artworkVersion += 1
       }
       let outputName = map["outputName"] as? String ?? ""
+      let outputChanged = outputName != model.outputName
       model.outputName = outputName
       model.output = output(named: outputName, builtIn: map["outputBuiltIn"] as? Bool ?? true)
+      if outputChanged { model.refreshVolume() }
     }
     model.hasPlayer = visible
   }

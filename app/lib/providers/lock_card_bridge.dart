@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'audio_route_provider.dart';
+import 'now_playing_activity.dart' show isSpokenWord;
 import 'now_playing_provider.dart';
 import 'now_playing_visibility_gate.dart';
 
@@ -22,14 +23,20 @@ class LockCardBridge {
   LockCardBridge({
     MethodChannel? channel,
     Future<void> Function(int command)? sendCommand,
+    Future<void> Function(Duration position)? seek,
+    Future<void> Function(double rate)? setSpeed,
     Duration hideAfterPaused = const Duration(minutes: 5),
   }) : _channel = channel ?? const MethodChannel('islandia/lock-card'),
-       _sendCommand = sendCommand ?? NowPlayingProvider.send {
+       _sendCommand = sendCommand ?? NowPlayingProvider.send,
+       _seek = seek ?? NowPlayingProvider.seek,
+       _setSpeed = setSpeed ?? NowPlayingProvider.setSpeed {
     _gate = NowPlayingVisibilityGate(hideAfterPaused: hideAfterPaused, onHide: _push);
   }
 
   final MethodChannel _channel;
   final Future<void> Function(int command) _sendCommand;
+  final Future<void> Function(Duration position) _seek;
+  final Future<void> Function(double rate) _setSpeed;
   late final NowPlayingVisibilityGate _gate;
 
   NowPlayingSnapshot? _snapshot;
@@ -67,6 +74,19 @@ class LockCardBridge {
 
   Future<void> _onCall(MethodCall call) async {
     if (call.method != 'command') return;
+    // A seek or a speed change from the card's progress bar, 15 second skips and speed capsule.
+    final arguments = call.arguments;
+    if (arguments is Map) {
+      switch (arguments['kind']) {
+        case 'seek':
+          final seconds = (arguments['seconds'] as num?)?.toDouble();
+          if (seconds != null) await _seek(Duration(milliseconds: (seconds * 1000).round()));
+        case 'speed':
+          final rate = (arguments['rate'] as num?)?.toDouble();
+          if (rate != null) await _setSpeed(rate);
+      }
+      return;
+    }
     final command = switch (call.arguments) {
       'previous' => NowPlayingProvider.commandPreviousTrack,
       'toggle' => NowPlayingProvider.commandTogglePlayPause,
@@ -89,6 +109,7 @@ class LockCardBridge {
         'artist': snapshot.artist ?? '',
         'bundle': snapshot.bundleIdentifier,
         'isPlaying': snapshot.isPlaying,
+        'spokenWord': isSpokenWord(snapshot),
         'elapsed': snapshot.elapsedSeconds,
         'duration': snapshot.durationSeconds,
         'timestampMs': snapshot.timestamp?.millisecondsSinceEpoch,

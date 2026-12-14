@@ -28,9 +28,9 @@ final class LockScreenCard {
   static let enabledKey = "islandia.lockCard.enabled"
   static let hideDetailsKey = "islandia.lockCard.hideDetails"
 
-  private static let cardWidth: CGFloat = 316
+  private static let cardWidth: CGFloat = LockCardLayout.width
   private static let inset: CGFloat = 24
-  private static let panelSize = NSSize(width: 364, height: 204)
+  private static let panelSize = NSSize(width: LockCardLayout.width + 48, height: 210)
   /// The card's top edge as a fraction of the screen height: 584 pt on a 982 pt screen, which
   /// puts it low in the gap between the clock and the user's avatar (the lock screen's own
   /// layout can't be read, so this is proportional).

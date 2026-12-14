@@ -45,6 +45,66 @@ void main() {
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
+  group('what the card can ask for', () {
+    Future<void> press(Object? arguments) =>
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec().encodeMethodCall(MethodCall('command', arguments)),
+          (_) {},
+        );
+
+    test('a seek from the progress bar becomes a seek of the player', () async {
+      Duration? sought;
+      final bridge = LockCardBridge(seek: (position) async => sought = position)..start();
+      await press({'kind': 'seek', 'seconds': 100.5});
+      expect(sought, const Duration(milliseconds: 100500));
+      bridge.dispose();
+    });
+
+    test('a speed change from the speed capsule sets the playback speed', () async {
+      double? speed;
+      final bridge = LockCardBridge(setSpeed: (rate) async => speed = rate)..start();
+      await press({'kind': 'speed', 'rate': 1.25});
+      expect(speed, 1.25);
+      bridge.dispose();
+    });
+
+    test('the transport buttons still send their commands', () async {
+      final sent = <int>[];
+      final bridge = LockCardBridge(sendCommand: (command) async => sent.add(command))..start();
+      await press('next');
+      await press('previous');
+      await press('toggle');
+      expect(sent, [
+        NowPlayingProvider.commandNextTrack,
+        NowPlayingProvider.commandPreviousTrack,
+        NowPlayingProvider.commandTogglePlayPause,
+      ]);
+      bridge.dispose();
+    });
+
+    test('the card is told whether it is a podcast app (15 second skips and a speed capsule)', () async {
+      final bridge = LockCardBridge()..start();
+      bridge.nowPlaying(_track());
+      await settle();
+      expect(updates.last['spokenWord'], isFalse);
+      bridge.nowPlaying(
+        NowPlayingSnapshot(
+          bundleIdentifier: 'com.apple.podcasts',
+          title: 'Episode 42',
+          artist: 'Design Matters',
+          isPlaying: true,
+          elapsedSeconds: 10,
+          durationSeconds: 3000,
+          timestamp: DateTime.now(),
+        ),
+      );
+      await settle();
+      expect(updates.last['spokenWord'], isTrue);
+      bridge.dispose();
+    });
+  });
+
   group('what the card is told', () {
     test('a playing track goes over with its fields', () async {
       final bridge = LockCardBridge()..start();
