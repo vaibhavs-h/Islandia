@@ -1,11 +1,10 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
+import type { FaqItem } from "@/content/copy";
 
-export default function FaqAccordion({ items }: { items: { q: string; a: string }[] }) {
-  const reduce = useReducedMotion();
+export default function FaqAccordion({ items }: { items: FaqItem[] }) {
   const [open, setOpen] = useState<number | null>(0);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -28,39 +27,49 @@ export default function FaqAccordion({ items }: { items: { q: string; a: string 
           <div key={it.q} className={i > 0 ? "border-t-2 border-hard" : ""}>
             <h3 className="m-0">
               <button
-                ref={(el) => { refs.current[i] = el; }}
+                ref={(el) => {
+                  refs.current[i] = el;
+                }}
                 type="button"
                 id={`faq-q-${i}`}
                 aria-expanded={isOpen}
                 aria-controls={`faq-a-${i}`}
                 onClick={() => setOpen(isOpen ? null : i)}
                 onKeyDown={(e) => onKey(e, i)}
-                className="flex w-full items-center justify-between gap-4 px-4 py-4 text-left text-[15px] font-semibold md:px-6 md:py-5 md:text-base"
+                className="faq-btn flex w-full items-center justify-between gap-4 px-4 py-4 text-left text-[15px] font-semibold md:px-6 md:py-5 md:text-base"
                 style={{ outlineOffset: -4 }}
               >
                 <span>{it.q}</span>
-                <motion.span animate={{ rotate: isOpen ? 45 : 0 }} transition={{ duration: reduce ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }} style={{ color: isOpen ? "var(--accent-text)" : "var(--ink-primary)" }} className="shrink-0">
+                <span className="faq-plus shrink-0">
                   <Plus size={16} aria-hidden />
-                </motion.span>
+                </span>
               </button>
             </h3>
-            <AnimatePresence initial={false}>
-              {isOpen ? (
-                <motion.div
-                  key="a"
-                  id={`faq-a-${i}`}
-                  role="region"
-                  aria-labelledby={`faq-q-${i}`}
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: reduce ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
-                  className="overflow-hidden"
-                >
-                  <p className="t-body max-w-[68ch] px-4 pb-4 text-ink-secondary md:px-6 md:pb-6">{it.a}</p>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+            <div
+              id={`faq-a-${i}`}
+              role="region"
+              aria-labelledby={`faq-q-${i}`}
+              className="faq-panel"
+              data-open={isOpen}
+              {...(!isOpen ? { inert: true } : {})}
+            >
+              <div>
+                <div className="faq-body max-w-[68ch] px-4 pb-4 md:px-6 md:pb-6">
+                  <p className="t-body text-ink-secondary">{it.a}</p>
+                  {it.list ? (
+                    <ul className="t-body mt-4 space-y-3 text-ink-secondary">
+                      {it.list.map((row) => (
+                        <li key={row.term} className="border-l-2 border-hard pl-4">
+                          <strong className="t-label mb-1 block !text-ink">{row.term}</strong>
+                          {row.why}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {it.listAfter ? <p className="t-body mt-4 text-ink-secondary">{it.listAfter}</p> : null}
+                </div>
+              </div>
+            </div>
           </div>
         );
       })}

@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import MotionRoot from "@/components/motion/MotionRoot";
 import "./globals.css";
 
 const mono = JetBrains_Mono({
@@ -21,10 +20,10 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: "Islandia — The Dynamic Island for your Mac",
   description:
-    "One calm black pill around your MacBook notch. Control music, track downloads, watch timers, drag screenshots out and drop files on the shelf. macOS 12+, direct download coming soon.",
+    "One calm black pill around your MacBook notch. Control music, track downloads, watch timers, drag screenshots out and drop files on the shelf. macOS 12+, free direct download.",
   openGraph: {
     title: "Islandia — The Dynamic Island for your Mac",
-    description: "macOS 12+, direct download coming soon.",
+    description: "macOS 12+, free direct download.",
     type: "website",
   },
 };
@@ -32,7 +31,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#18181a" };
 
 // Runs before first paint so the page never flashes the wrong theme. Dark is the default.
-const themeScript = `(function(){try{var t=localStorage.getItem('islandia-theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}})()`;
+const themeScript = `(function(){try{var t=localStorage.getItem('islandia-theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}document.documentElement.classList.add('js')})()`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -43,11 +42,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-screen font-sans">
         <a
           href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 btn btn-primary btn-compact"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 t-label border-2 border-hard bg-accent px-3 py-2 text-accent-ink"
         >
           Skip to content
         </a>
-        <MotionRoot>{children}</MotionRoot>
+        {children}
       </body>
     </html>
   );
