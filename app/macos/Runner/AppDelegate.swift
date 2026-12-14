@@ -9,6 +9,18 @@ class AppDelegate: FlutterAppDelegate {
     return false
   }
 
+  /// Quitting must not leave the helpers Islandia started (the media adapter, `log stream`
+  /// readers) running on their own, so stop everything that is a direct child of this process.
+  override func applicationWillTerminate(_ notification: Notification) {
+    NSLog("Islandia: quitting, stopping helper processes")
+    let pkill = Process()
+    pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+    pkill.arguments = ["-TERM", "-P", String(ProcessInfo.processInfo.processIdentifier)]
+    try? pkill.run()
+    pkill.waitUntilExit()
+    super.applicationWillTerminate(notification)
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }

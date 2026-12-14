@@ -86,6 +86,8 @@ class MainFlutterWindow: NSPanel, NSDraggingDestination {
     configureAsIslandPanel()
     attachToIslandSpace()
     LockScreenCard.shared.start()
+    // The menu-bar icon with "Quit Islandia".
+    StatusItemController.shared.install()
 
     super.awakeFromNib()
   }
