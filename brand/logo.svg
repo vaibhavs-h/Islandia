@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <clipPath id="icon-clip">
+      <rect x="0" y="0" width="1024" height="1024" rx="228" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#icon-clip)">
+    
+    <rect x="0" y="0" width="1024" height="1024" rx="228" fill="#0D0D0F" />
+
+    
+    <rect x="40" y="40" width="944" height="944" rx="190" fill="#18181A" />
+
+    
+    <path d="M 196 0 H 828 V 40 H 742 C 726 40 714 52 714 68 V 88 C 714 112 694 130 670 130 H 354 C 330 130 310 112 310 88 V 68 C 310 52 298 40 282 40 H 196 Z" fill="#000000" />
+
+    
+    <rect x="180" y="400" width="688" height="266" rx="133" fill="#F4F4F0" />
+
+    
+    <rect x="156" y="362" width="688" height="266" rx="133" fill="#F4F4F0" />
+
+    
+    <rect x="174" y="380" width="652" height="230" rx="115" fill="#FF5A5F" />
+
+    
+    <circle cx="289" cy="495" r="58" fill="#141416" />
+
+    
+    <rect x="387" y="437" width="20" height="116" fill="#141416" />
+    <rect x="429" y="437" width="20" height="116" fill="#141416" />
+    <rect x="471" y="437" width="20" height="116" fill="#141416" />
+  </g>
+</svg>
