@@ -78,3 +78,14 @@ app/migrate_working_dir/
 
 # local code-signing identity (see README)
 app/macos/Runner/Configs/Local.xcconfig
+
+# --- tools/ (Flutter helper apps that render the marketing material) ---
+tools/*/build/
+tools/*/.dart_tool/
+tools/*/.flutter-plugins-dependencies
+tools/*/.idea/
+tools/*/*.iml
+tools/teaser-recorder/.work/
+
+# release artefacts (scripts/make-dmg.sh)
+dist/
