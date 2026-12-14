@@ -37,9 +37,24 @@ Islandia turns the space around the notch into one calm, native surface for what
 
 More detail on every activity is in [docs/DETAILS.md](docs/DETAILS.md).
 
-## Status
+## Repository
 
-The app is in active development and not released yet. Releases will be a direct download from the website (no App Store), unsigned at first, with a short guide to opening it.
+| Folder | What is in it |
+| --- | --- |
+| [`app/`](app) | The macOS app (Flutter UI, Swift for everything AppKit-only) |
+| [`web/`](web) | This website (Next.js) |
+| [`tools/`](tools) | Helper apps that render the real widgets into screenshots, the teaser film and the website's pill loops |
+| [`scripts/`](scripts) | Release scripts, e.g. `make-dmg.sh` |
+| [`brand/`](brand) | Logo sources |
+| [`docs/`](docs) | Feature-by-feature details and architecture notes |
+
+## Download
+
+Islandia is free. Get the DMG from the website, open it and drag Islandia to Applications. It is not signed with an Apple Developer certificate yet, so macOS asks you to confirm once on first launch (System Settings > Privacy & Security > Open Anyway on macOS 15 or later; right-click > Open before that).
+
+## Permissions
+
+Islandia asks for Accessibility, Automation, Bluetooth, Location and access to some folders. Each one turns on a single feature, none is required, and it never asks for the microphone, camera or screen recording. The website's FAQ lists every permission and why.
 
 ## Requirements
 
@@ -52,13 +67,17 @@ git clone https://github.com/vaibhavs-h/Islandia.git && cd Islandia/app
 flutter run -d macos
 ```
 
-It is a borderless overlay with no Dock icon. Quit it with `q` in the terminal, or `killall islandia`. Run the tests with `flutter test` and `flutter analyze`.
+It is a borderless overlay with no Dock icon. Quit it from the menu-bar icon (Quit Islandia), with `q` in the terminal, or `killall islandia`. Run the tests with `flutter test` and `flutter analyze`.
+
+To package a release as a DMG (written to `dist/`): `scripts/make-dmg.sh --build`; add `--publish` to copy it to the website's `web/public/downloads/`. It signs ad hoc unless you set `SIGN_IDENTITY` (and `NOTARY_PROFILE` to notarize); see the comments at the top of the script.
 
 The marketing site lives in `web/`:
 
 ```sh
 cd web && npm install && npm run dev
 ```
+
+Set `NEXT_PUBLIC_SITE_URL` to the site's public address in production so the social-card image links resolve.
 
 ## License
 

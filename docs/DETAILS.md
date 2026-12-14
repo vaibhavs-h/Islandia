@@ -4,10 +4,11 @@
 
 Islandia is a native macOS app that turns the dead space around the notch and menu bar into a persistent "island" — like iPhone's Dynamic Island, but for the Mac. One shell, one state machine, many activities: Now Playing, battery, Bluetooth, Wi-Fi, the Clock app, and more all move through the same collapsed → hover → expanded → interactive → collapse lifecycle, so nothing has to invent its own UI.
 
-This repo has two parts:
+This repo has three main parts (see the README for the full layout):
 
-* **`/`** — the marketing site (Next.js). Shipped.
-* **`app/`** — the actual macOS app (Flutter + Swift). In active development: the core system activities, weather, the Shelf, downloads and the unified dashboard are built; what remains is real-hardware verification, a settings window, and the final website update.
+* **`app/`** — the macOS app (Flutter + Swift). The core system activities, weather, the Shelf, downloads, screenshots, calls, the lock-screen card and the unified dashboard are built, with a menu-bar icon to quit. What remains is real-hardware verification, a settings window, and signing and notarization.
+* **`web/`** — the marketing site (Next.js). Built, with a free DMG download served from the site.
+* **`tools/`** — helper apps that render the real widgets into screenshots, the teaser film and the website's pill loops.
 
 ---
 
@@ -36,6 +37,7 @@ This repo has two parts:
 * **The Shelf**: drag a file, folder or text onto the notch and it stays there until you drag it back out or onto the pill to delete it. Collapsed it shows an icon and name; expanded (on hover) it shows type, size, a folder's item count or a snippet's word count, and a corner chip. Same-volume drops are instant; cross-volume drops copy with real progress. Every state is animated: arrival, replacement, dimmed drag-out with a dashed outline, a red release-to-delete card with a lifting bin lid, and a checkmark or lid-snap exit. It is the highest-priority activity — nothing covers it. A drop leaves it collapsed; the next fresh hover opens it, and it folds back five seconds after the pointer leaves. Dropping from a slow source (an iCloud-synced folder, say) shows the copying state after 0.3 s instead of sitting silent.
 * **A lock-screen Now Playing card**: while the Mac is locked and a player is active, a Liquid Glass card (real `NSGlassEffectView` on macOS 26+, a frosted blur before that) sits low on the lock screen, between the clock and your avatar, with artwork, title, artist, a scrubbable progress bar, volume, previous / play-pause / next and an output picker. The tint follows the system appearance. A paused player stays for five minutes. It lives in a window that sits in a dedicated window-server space at level 400 — found by experiment, that is what keeps it above the lock screen and clickable (higher-level spaces are hidden once the lock screen is up). It moves like the rest of the app: the glass rises in first and the content resolves inside it in a short stagger (with a soft highlight sweeping across after a fresh lock, a lighter arrival when music starts while already locked, and a near-instant one on waking the display), the title, artist and artwork hand over on a track change (sliding the way you pressed Next or Previous), the play/pause and output glyphs pop when they change, the glass resizes smoothly between its two heights, and Reduce Motion turns all of it into plain fades. Two hidden preferences until the control panel exists: `islandia.lockCard.enabled` (default on) and `islandia.lockCard.hideDetails` (default off: controls only, no title or artwork).
 * **A screenshot pill**: after a screenshot the island shows it for 30 seconds so it can be dragged straight into another app (a private copy; the original is never moved). Dropping it back on the island deletes the copy; Show in Finder reveals the original. macOS may ask once for access to the screenshot folder.
+* **A menu-bar icon**: a small Islandia icon in the macOS menu bar with one item, "Quit Islandia" (⌘Q). Quitting also stops the helper processes the app started (the media adapter and the `log stream` readers). The icon is the `StatusBarIcon` image set; `StatusItemController.swift` installs it.
 * **Stays put while you swipe between Spaces**: the Island's window lives in its own always-on-top space, so a three-finger swipe between desktops or full-screen apps no longer makes it disappear.
 
 * **Calls and meetings** *(ongoing calls only; checked on real Discord and Google Meet calls)*: while a call is going on Islandia shows it — a pill for 5 s when it starts, then a tile on the dashboard for as long as it lasts (the app's mark, a running length, the meeting's name where there is one, and Open, which takes you to the call, to the right tab for a web call) — and when it ends a "Call ended" pill with how long it lasted. A call is "going on" when the app's microphone has been open for a moment: that needs no permission for a native app (Discord, FaceTime, Zoom, Teams, Slack, WhatsApp, Telegram, Signal…) and only macOS Automation for a browser, which Islandia asks for every tab's title so a meeting in a background tab, a minimized window or another Space is found (Google Meet, Zoom/Teams web, WhatsApp Web…). A browser call lasts while the browser's microphone is open and its call tab is there, so music in another tab never keeps it alive; muting never ends one. Google Meet's pre-join screen already has the microphone open, so it counts as a call too. Incoming and outgoing rings, waiting rooms, missed and declined calls are deliberately not detected. Accessibility is not asked for; if you have given it, a native meeting app's window title names the call. In a debug build, `curl 'localhost:48877/?state=inCall&app=Google%20Meet&name=abc-defg-hij&since=120'` and then `state=ended` play a call (see `call_simulator.dart`).
@@ -49,8 +51,7 @@ Several of the above depend on undocumented sources rather than a public API: ca
 **Planned, not yet built:**
 * A low-battery alert, and per-timer Pause/Cancel targeting (needs Accessibility row selection in Clock)
 * AirPods battery (needs their undocumented Bluetooth protocol, not the standard GATT service above — deferred until there's real AirPods hardware on hand to verify a decoder against)
-* A control panel: a menu-bar icon (Settings, Quit, Launch at login), per-activity on/off switches including per-app call detection, a permissions list (Accessibility, Location, Bluetooth, Automation), the few timings, and About / trial and license
-* The final website update, once everything above is in, so it describes what actually ships
+* A control panel behind the menu-bar icon (Settings, Launch at login), per-activity on/off switches including per-app call detection, a permissions list (Accessibility, Location, Bluetooth, Automation), the few timings, and About
 * Calls and meetings: ongoing calls are checked on Discord and Google Meet; Zoom, Teams, WhatsApp, Slack, Telegram and Signal desktop have not been tried
 
 ---
@@ -110,20 +111,16 @@ Several of the above depend on undocumented sources rather than a public API: ca
 ## 🛠️ Tech Stack
 
 * **App Shell** (`app/`): [Flutter](https://flutter.dev/) (Dart) for the UI/Activity Engine, Swift for everything AppKit-only (window behavior, MediaRemote, CoreAudio, CoreBluetooth/IOBluetooth, CoreWLAN, Accessibility).
-* **Marketing Site** (`/`): [Next.js 16](https://nextjs.org/) (App Router), React 19, TypeScript, TailwindCSS 4, Framer Motion, Lucide React Icons, `clsx`, `tailwind-merge`.
-* **Distribution**: direct download from our own website, not the Mac App Store — a deliberate choice, since several core features here (private-API log scraping, Accessibility UI-scripting on another app) wouldn't survive App Store review anyway. Apple Developer Program enrollment + notarization are still required even for direct distribution (Gatekeeper blocks unnotarized downloads on a fresh Mac); currently on free Apple ID + Xcode personal-team signing until the ship phase. One fully-furnished release rather than a frequent-update cadence — no in-app auto-update mechanism planned.
-* **Permissions requested**: Bluetooth, Location (Wi-Fi SSID only — never used for actual location), and Accessibility (Clock control, source-app window raising). Notably *not* microphone or camera — both privacy indicators read out-of-band system signals instead.
+* **Marketing Site** (`web/`): [Next.js 16](https://nextjs.org/) (App Router), React 19, TypeScript, Tailwind CSS 4, Lucide React Icons, `clsx`, `tailwind-merge`. Motion is plain CSS plus small `IntersectionObserver` hooks (no animation library); the pill animations are short silent videos recorded from the real app (see `tools/`).
+* **Distribution**: a free direct download of a DMG served from our own website, not the Mac App Store — a deliberate choice, since several core features here (private-API log scraping, Accessibility UI-scripting on another app) wouldn't survive App Store review anyway. `scripts/make-dmg.sh` builds the DMG (ad-hoc signed by default; with a Developer ID certificate and a notary profile it signs the app with the hardened runtime and notarizes the DMG). Until it is signed and notarized, macOS asks users to confirm once on first launch (Open Anyway on macOS 15+). One fully-furnished release rather than a frequent-update cadence — no in-app auto-update mechanism planned.
+* **Permissions requested** (each switches on a single feature; the app runs without any of them, and the website's FAQ explains the same list): **Accessibility** (pressing Clock and ringing-banner buttons, raising the source app's window, reading a call window's title); **Automation** (controlling Spotify or Music, and reading a browser's tab titles to find calls); **Bluetooth** (accessory battery and connect/disconnect); **Location** (weather and disaster alerts; macOS also requires it to read the Wi-Fi network's name); **Files and folders** (Downloads for live progress, Desktop or the screenshot folder to find new screenshots, and, if macOS asks, other apps' data to show a browser download's real name). Notably *not* the microphone, camera or screen recording — the privacy indicators read out-of-band system signals instead.
 
 ---
 
 ## 📁 Repository Structure
 
 ```text
-├── web/                          # Marketing site (Next.js App Router)
-│   ├── src/ (app, components, lib)
-│   └── public/
 ├── app/                          # The macOS app (Flutter + Swift)
-│   ├── assets/video/              # Now Playing waveform indicator asset
 │   ├── lib/
 │   │   ├── engine/                # Activity model, the priority stack
 │   │   ├── shell/                 # The Island widget, window channel, motion (tokens + shared widgets), geometry, privacy indicators
@@ -133,8 +130,18 @@ Several of the above depend on undocumented sources rather than a public API: ca
 │   │   └── main.dart
 │   ├── test/                      # Mirrors lib/ — unit tests for the engine/providers/geometry,
 │   │   │                          # widget tests for the shell and privacy indicators
-│   └── macos/Runner/              # Native Swift bridge (see Architecture above)
-├── temp/ROADMAP_PROGRESS.md       # Running tick-list against the build blueprint (gitignored — local reference only)
+│   └── macos/Runner/              # Native Swift bridge (see Architecture above), incl. the menu-bar icon (StatusItemController)
+├── web/                          # Marketing site (Next.js App Router, Tailwind 4)
+│   ├── src/app/                   # Page, layout, global styles and motion tokens, API route, icons
+│   ├── src/components/            # layout/ (bars, bands, bezel), interactive/ (hero video, pill loops, FAQ, form), motion/, sections/
+│   ├── src/content/copy.ts        # All of the site's copy
+│   └── public/assets/             # Pill stills (pill-*.png), pill loops (loop-*.mp4), teaser film, logo
+├── tools/                        # Helper apps that render the real widgets into marketing material (see tools/README.md)
+│   ├── pill-gallery/              # PNG of every state of every pill
+│   └── teaser-recorder/           # Teaser film clips, the film editor and the website's pill loops
+├── brand/                        # Source files for the logo (logo.svg) and the menu-bar glyph
+├── docs/                         # This file
+├── temp/                          # Local scratch and reference material (gitignored)
 └── README.md
 ```
 
@@ -151,6 +158,17 @@ npm run dev
 
 Then open [http://localhost:3000](http://localhost:3000).
 
+**Packaging a release:**
+
+```bash
+scripts/make-dmg.sh --build            # build the release app and write dist/Islandia-<version>.dmg
+scripts/make-dmg.sh --build --publish  # ...and copy it to web/public/downloads/Islandia.dmg (what the site serves)
+```
+
+After publishing a new version, update `DOWNLOAD` (version and size) in `web/src/content/copy.ts`. Set `SIGN_IDENTITY` (and `NOTARY_PROFILE` to notarize) to sign for distribution; the comments at the top of the script explain both.
+
+**Website environment:** `NEXT_PUBLIC_SITE_URL` (the site's public address) makes the social-card image links resolve correctly in production.
+
 **The app:**
 
 ```bash
@@ -158,7 +176,7 @@ cd app
 flutter run -d macos
 ```
 
-It's a borderless overlay with no Dock icon, so it won't take normal keyboard focus by default — quit it with `q` in that terminal, or `killall islandia`.
+It's a borderless overlay with no Dock icon, so it won't take normal keyboard focus by default — quit it with the menu-bar icon (Quit Islandia), with `q` in that terminal, or `killall islandia`.
 
 ```bash
 cd app
@@ -179,9 +197,9 @@ Tracked in detail against the full build blueprint in `temp/ROADMAP_PROGRESS.md`
 3. **Weather & the Shelf** *(mostly done)* — Open-Meteo weather and the Shelf (drag in, drag out, delete, cross-volume copy progress) are built and animated; the lock-screen Now Playing card and the screenshot drag-out pill are built.
 4. **Power-User Activities** *(done)* — downloads/file-transfer progress, now also shown as tiles on the dashboard.
    * **The unified dashboard** *(built, needs real-hardware checks)* — the resting pill plus every ongoing task at once, with the standalone-card windows described above.
-5. **Website** *(shipped; a final update to match the finished product is planned last)*.
+5. **Website** *(built)* — a one-page site in `web/` (hero film, feature chapters with live pill loops, FAQ and a free DMG download), in dark and light.
 6. **Communications & Live Activities** *(ongoing calls built and checked on real calls)* — calls/meetings, deliberately last since they depend on the least stable APIs: the joined/ongoing/ended call pills and the dashboard tile. Incoming and outgoing rings, waiting rooms, sports, travel and navigation from this phase's plan are not built.
-7. **Ship** — a small settings window first (menu-bar icon, activity toggles, permissions, trial and license), then direct download from our own website only (no App Store), with a time-limited trial that then requires a paid license. The first release ships unsigned, with a "how to open Islandia" guide on the download page (macOS's Open Anyway steps); Apple Developer Program enrollment and notarization come later, once it's being sold, so macOS accepts the download without a warning.
+7. **Ship** — a small settings window first (menu-bar icon, activity toggles, permissions), then a free direct download from our own website only (no App Store). The first release ships unsigned, with a "how to open Islandia" guide on the download page (macOS's Open Anyway steps); Apple Developer Program enrollment and notarization come later, so macOS accepts the download without a warning.
 8. **Intelligence, Windows & Future** *(later)* — an AI command layer, an all-displays mode, a Windows port.
 
 ---
