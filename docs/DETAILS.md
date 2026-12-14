@@ -119,11 +119,9 @@ Several of the above depend on undocumented sources rather than a public API: ca
 ## 📁 Repository Structure
 
 ```text
-├── src/                          # Marketing site (Next.js App Router)
-│   ├── app/
-│   ├── components/
-│   └── lib/
-├── public/
+├── web/                          # Marketing site (Next.js App Router)
+│   ├── src/ (app, components, lib)
+│   └── public/
 ├── app/                          # The macOS app (Flutter + Swift)
 │   ├── assets/video/              # Now Playing waveform indicator asset
 │   ├── lib/
@@ -147,6 +145,7 @@ Several of the above depend on undocumented sources rather than a public API: ca
 **Marketing site:**
 
 ```bash
+cd web
 npm run dev
 ```
 

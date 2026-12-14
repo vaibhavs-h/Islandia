@@ -54,10 +54,10 @@ flutter run -d macos
 
 It is a borderless overlay with no Dock icon. Quit it with `q` in the terminal, or `killall islandia`. Run the tests with `flutter test` and `flutter analyze`.
 
-The marketing site lives in the repository root:
+The marketing site lives in `web/`:
 
 ```sh
-npm install && npm run dev
+cd web && npm install && npm run dev
 ```
 
 ## License
