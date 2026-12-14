@@ -33,7 +33,7 @@ export default function Home() {
                 <strong>{hero.lead}</strong> {hero.rest}
               </p>
               <div className="ld flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:gap-4" style={{ "--ld": "320ms" } as React.CSSProperties}>
-                <a href={DOWNLOAD.url} download className="btn btn-primary">
+                <a href={DOWNLOAD.url} className="btn btn-primary">
                   <Download size={16} aria-hidden /> {cta.button}
                 </a>
                 <a href={GITHUB_URL} className="btn" target="_blank" rel="noreferrer">

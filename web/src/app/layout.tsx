@@ -1,5 +1,8 @@
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import ConsoleCommand from "@/components/interactive/ConsoleCommand";
 import "./globals.css";
 
 const mono = JetBrains_Mono({
@@ -47,6 +50,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to content
         </a>
         {children}
+        <ConsoleCommand />
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );

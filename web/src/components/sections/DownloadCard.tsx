@@ -25,7 +25,7 @@ export default function DownloadCard() {
             </p>
           </div>
           <div className="shrink-0 self-start md:self-center">
-            <a href={DOWNLOAD.url} download className="btn btn-primary !h-[46px] w-full !px-6 md:w-auto">
+            <a href={DOWNLOAD.url} className="btn btn-primary !h-[46px] w-full !px-6 md:w-auto">
               <Download size={16} strokeWidth={2.25} aria-hidden />
               <span>{cta.button}</span>
             </a>

@@ -169,6 +169,8 @@ After publishing a new version, update `DOWNLOAD` (version and size) in `web/src
 
 **Website environment:** `NEXT_PUBLIC_SITE_URL` (the site's public address) makes the social-card image links resolve correctly in production.
 
+**Download counter:** every Download button goes to `/download`, which counts the download in Supabase (one row per UTC day, see `web/supabase/schema.sql`) and then redirects to `/downloads/Islandia.dmg`. Crawlers and `HEAD` requests are not counted, and a failing database never blocks a download. Set `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (the `sb_secret_…` key, server-only; the older `SUPABASE_SERVICE_ROLE_KEY` also works) and `STATS_SECRET` in the host's environment. To read the numbers, open the site, open the browser console and run `islandia.downloads("<STATS_SECRET>")`; the command only calls `/api/downloads`, which answers 401 without the password.
+
 **The app:**
 
 ```bash

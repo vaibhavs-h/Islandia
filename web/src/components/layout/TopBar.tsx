@@ -21,7 +21,7 @@ export default function TopBar() {
             <span className="hidden md:inline">GitHub</span>
           </a>
           <ThemeToggle />
-          <a href={DOWNLOAD.url} download className="btn btn-compact btn-primary">
+          <a href={DOWNLOAD.url} className="btn btn-compact btn-primary">
             <Download size={14} aria-hidden />
             <span className="md:hidden">Get</span>
             <span className="hidden md:inline">Download</span>

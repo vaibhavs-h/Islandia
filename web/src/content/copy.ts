@@ -1,5 +1,8 @@
-/** The disk image served from this site (web/public/downloads). Update version and size with each release. */
-export const DOWNLOAD = { url: "/downloads/Islandia.dmg", version: "1.0.0", size: "21 MB" };
+/**
+ * The Download buttons go to /download, which counts the download and redirects to the file in
+ * web/public/downloads/Islandia.dmg. Update version and size with each release.
+ */
+export const DOWNLOAD = { url: "/download", version: "1.0.0", size: "21 MB" };
 
 export const SUPPORT_EMAIL = "support.islandia@google.com";
 
