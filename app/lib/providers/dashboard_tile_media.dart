@@ -1,6 +1,7 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../shell/motion_widgets.dart';
@@ -34,7 +35,9 @@ Widget nowPlayingTile(
       snapshot: task.snapshot,
       width: width,
       actions: actions,
-      accentColor: accentColor != nowPlayingDefaultAccent ? accentColor : (accent ?? nowPlayingDefaultAccent),
+      accentColor: accentColor != nowPlayingDefaultAccent
+          ? accentColor
+          : (accent ?? nowPlayingDefaultAccent),
       tint: accent,
     ),
   );
@@ -46,7 +49,7 @@ Widget nowPlayingTile(
   );
 }
 
-/// The collapsed ambient chip: artwork plus a static three-bar glyph when
+/// The collapsed ambient chip: artwork plus a moving three-bar glyph when
 /// [wide] (40 × 24), artwork only otherwise (26 × 24).
 ///
 /// The artwork follows the chip's own curve instead of sitting in it as a
@@ -62,7 +65,11 @@ Widget nowPlayingChip(NowPlayingTask task, {required bool wide}) {
   const inset = 3.0; // chip edge to artwork, top/bottom (and left when wide)
   const artSize = 18.0;
   const artRadius = chipRadius - inset;
-  final art = _TileArtwork(snapshot: snapshot, size: artSize, radius: artRadius);
+  final art = _TileArtwork(
+    snapshot: snapshot,
+    size: artSize,
+    radius: artRadius,
+  );
   return Semantics(
     label: 'Now playing: ${snapshot.title}',
     excludeSemantics: true,
@@ -87,7 +94,11 @@ Widget nowPlayingChip(NowPlayingTask task, {required bool wide}) {
                     child: Center(
                       child: snapshot.isPlaying
                           ? const _BarsGlyph()
-                          : const Icon(CupertinoIcons.pause_solid, size: 9, color: Colors.white70),
+                          : const Icon(
+                              CupertinoIcons.pause_solid,
+                              size: 9,
+                              color: Colors.white70,
+                            ),
                     ),
                   ),
                 ],
@@ -103,17 +114,21 @@ class _TileArtwork extends StatelessWidget {
     required this.snapshot,
     required this.size,
     required this.radius,
+    this.borderRadius,
   });
 
   final NowPlayingSnapshot snapshot;
   final double size;
   final double radius;
 
+  /// Overrides [radius] with a radius per corner (the roomy row's artwork follows the tile's own curve).
+  final BorderRadius? borderRadius;
+
   @override
   Widget build(BuildContext context) {
     final bytes = snapshot.artworkBytes;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: borderRadius ?? BorderRadius.circular(radius),
       child: SizedBox(
         width: size,
         height: size,
@@ -144,28 +159,74 @@ class _TileArtwork extends StatelessWidget {
   }
 }
 
-/// Three static bars (a frozen equalizer); deliberately not animated.
-class _BarsGlyph extends StatelessWidget {
+/// Three bars that rise and fall on a loop while music plays (the same motion as the Now Playing pill's
+/// and the lock-screen card's bars). With Reduce Motion they stand still at mixed heights.
+class _BarsGlyph extends StatefulWidget {
   const _BarsGlyph();
 
   @override
+  State<_BarsGlyph> createState() => _BarsGlyphState();
+}
+
+class _BarsGlyphState extends State<_BarsGlyph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _loop = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 960),
+  );
+
+  static const _amplitudes = [0.8, 1.0, 0.7];
+  static const _phases = [0.0, 0.3, 0.6];
+  static const _minBar = 3.6;
+  static const _maxBar = 10.5;
+  static const _barWidth = 2.6;
+
+  bool _reduce = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduce) {
+      _loop.stop();
+    } else if (!_loop.isAnimating) {
+      _loop.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loop.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    Widget bar(double h) => Container(
-      width: 2,
-      height: h,
+    Widget bar(double level) => Container(
+      width: _barWidth,
+      height: _minBar + (_maxBar - _minBar) * level,
+      // Fully rounded ends: half the width, and never shorter than the width so the round is not squashed.
       decoration: BoxDecoration(
         color: Colors.white70,
-        borderRadius: BorderRadius.circular(1),
+        borderRadius: BorderRadius.circular(_barWidth / 2),
       ),
     );
-    return SizedBox(
-      width: 9,
-      height: 10,
+    Widget bars(double Function(int i) level) => SizedBox(
+      width: 10.5,
+      height: 10.5,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [bar(5), bar(10), bar(7)],
+        children: [for (var i = 0; i < _amplitudes.length; i++) bar(level(i))],
       ),
+    );
+    if (_reduce) return bars((i) => const [0.3, 1.0, 0.6][i]);
+    return AnimatedBuilder(
+      animation: _loop,
+      builder: (context, _) => bars((i) {
+        final phase = (_loop.value - _phases[i]) % 1.0;
+        return _amplitudes[i] * (0.5 - 0.5 * math.cos(phase * 2 * math.pi));
+      }),
     );
   }
 }
@@ -196,7 +257,8 @@ class _NowPlayingRow extends StatelessWidget {
   double? _progress() {
     final duration = snapshot.duration;
     if (duration == null || duration.inMilliseconds <= 0) return null;
-    return (snapshot.currentElapsed().inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
+    return (snapshot.currentElapsed().inMilliseconds / duration.inMilliseconds)
+        .clamp(0.0, 1.0);
   }
 
   @override
@@ -207,11 +269,29 @@ class _NowPlayingRow extends StatelessWidget {
     // a bigger artwork that follows the row's curve, and the artist goes on a
     // second line. Beside a single other task it stays on one line.
     final stacked = TileCorners.stackedOf(context);
-    final art = stacked ? 34.0 : 24.0;
-    final artLeft = stacked ? 3.0 : 10.0;
-    final artTop = stacked ? 3.0 : 6.0;
-    final artRadius = stacked ? 7.0 : 6.0;
-    final textLeft = stacked ? 44.0 : 42.0;
+    // The artwork is the same in both rows: 34 pt, 3 pt in from the tile's edge and following its curve, so it sits
+    // evenly in the box whatever else is on the dashboard. (Only the text differs: two lines when music is alone,
+    // one beside another task.)
+    const art = 34.0;
+    const artLeft = 3.0;
+    const artTop = 3.0;
+    const artRadius = 7.0;
+    // Each cover corner is the tile's own radius there less 3: concentric with the curve, with an even gap all the
+    // way round. (A fixed 7 left the lower-left corner touching the pill's 18 px curve.)
+    final corners = TileCorners.of(context);
+    final artBorder = BorderRadius.only(
+      topLeft: Radius.circular(
+        math.max(corners.topLeft.x - artLeft, artRadius),
+      ),
+      bottomLeft: Radius.circular(
+        math.max(corners.bottomLeft.x - artLeft, artRadius),
+      ),
+      topRight: const Radius.circular(artRadius),
+      bottomRight: const Radius.circular(artRadius),
+    );
+    // Under another task (a download, a timer...) the text starts at 46 and the buttons end 11 from the edge, the
+    // columns that task uses, so the rows read as one aligned list.
+    final textLeft = stacked ? 44.0 : 46.0;
     return SizedBox(
       width: width,
       height: 40,
@@ -222,127 +302,151 @@ class _NowPlayingRow extends StatelessWidget {
           color: tint ?? Colors.white,
           radius: TileCorners.of(context, inset: 1),
           child: Stack(
-          children: [
-            // Artwork at (10, 6), 24 x 24, with a 1 px inner stroke.
-            Positioned(
-              left: artLeft,
-              top: artTop,
-              child: Stack(
-                children: [
-                  _TileArtwork(snapshot: snapshot, size: art, radius: artRadius),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(artRadius),
-                          border: Border.all(color: const Color(0x1FFFFFFF)),
+            children: [
+              // Artwork at (10, 6), 24 x 24, with a 1 px inner stroke.
+              Positioned(
+                left: artLeft,
+                top: artTop,
+                child: Stack(
+                  children: [
+                    _TileArtwork(
+                      snapshot: snapshot,
+                      size: art,
+                      radius: artRadius,
+                      borderRadius: artBorder,
+                    ),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: artBorder,
+                            border: Border.all(color: const Color(0x1FFFFFFF)),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            // Text from x 42; the three 28 px buttons are right-aligned, so the
-            // text area is whatever is left (146 px in the 278 px row).
-            Positioned(
-              left: textLeft,
-              top: 0,
-              right: 6 + 3 * 28 + 4,
-              height: 34,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Semantics(
-                  label: artist == null || artist.isEmpty ? snapshot.title : '${snapshot.title}, $artist',
-                  excludeSemantics: true,
-                  child: stacked
-                      ? Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(snapshot.title, style: DashType.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            if (artist != null && artist.isNotEmpty)
+              // Text from x 42; the three 28 px buttons are right-aligned, so the
+              // text area is whatever is left (146 px in the 278 px row).
+              Positioned(
+                left: textLeft,
+                top: 0,
+                right: 11 + 3 * 28 + 4,
+                height: 34,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Semantics(
+                    label: artist == null || artist.isEmpty
+                        ? snapshot.title
+                        : '${snapshot.title}, $artist',
+                    excludeSemantics: true,
+                    child: stacked
+                        ? Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                artist,
-                                style: DashType.body.copyWith(color: DashColors.textSecondary, fontSize: 11),
+                                snapshot.title,
+                                style: DashType.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                          ],
-                        )
-                      : Text.rich(
-                    TextSpan(
-                      text: snapshot.title,
-                      style: DashType.title,
-                      children: [
-                        if (artist != null && artist.isNotEmpty)
-                          TextSpan(
-                            text: ' · $artist',
-                            style: DashType.body.copyWith(color: DashColors.textSecondary),
+                              if (artist != null && artist.isNotEmpty)
+                                Text(
+                                  artist,
+                                  style: DashType.body.copyWith(
+                                    color: DashColors.textSecondary,
+                                    fontSize: 11,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                            ],
+                          )
+                        : Text.rich(
+                            TextSpan(
+                              text: snapshot.title,
+                              style: DashType.title,
+                              children: [
+                                if (artist != null && artist.isNotEmpty)
+                                  TextSpan(
+                                    text: ' · $artist',
+                                    style: DashType.body.copyWith(
+                                      color: DashColors.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            softWrap: false,
                           ),
-                      ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    softWrap: false,
                   ),
                 ),
               ),
-            ),
-            Positioned(
-              right: 6,
-              top: 3,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _TileButton(
-                    icon: CupertinoIcons.backward_fill,
-                    label: 'Previous track',
-                    onTap: () => _send(NowPlayingProvider.commandPreviousTrack),
-                  ),
-                  _TileButton(
-                    icon: snapshot.isPlaying ? CupertinoIcons.pause_solid : CupertinoIcons.play_arrow_solid,
-                    label: snapshot.isPlaying ? 'Pause' : 'Play',
-                    filled: true,
-                    onTap: () => _send(NowPlayingProvider.commandTogglePlayPause),
-                  ),
-                  _TileButton(
-                    icon: CupertinoIcons.forward_fill,
-                    label: 'Next track',
-                    onTap: () => _send(NowPlayingProvider.commandNextTrack),
-                  ),
-                ],
-              ),
-            ),
-            if (progress != null)
               Positioned(
-                // Under the artwork's text, not under the artwork, in the roomy row.
-                left: stacked ? textLeft : 12,
-                right: 12,
-                bottom: 3,
-                height: 2,
-                child: ExcludeSemantics(
-                  child: DecoratedBox(
-                    key: const ValueKey('now-playing-progress'),
-                    decoration: BoxDecoration(
-                      color: const Color(0x24FFFFFF),
-                      borderRadius: BorderRadius.circular(1),
+                right: 11,
+                top: 3,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TileButton(
+                      icon: CupertinoIcons.backward_fill,
+                      label: 'Previous track',
+                      onTap: () =>
+                          _send(NowPlayingProvider.commandPreviousTrack),
                     ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: progress,
-                        heightFactor: 1,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(color: accentColor, borderRadius: BorderRadius.circular(1)),
+                    _TileButton(
+                      icon: snapshot.isPlaying
+                          ? CupertinoIcons.pause_solid
+                          : CupertinoIcons.play_arrow_solid,
+                      label: snapshot.isPlaying ? 'Pause' : 'Play',
+                      filled: true,
+                      onTap: () =>
+                          _send(NowPlayingProvider.commandTogglePlayPause),
+                    ),
+                    _TileButton(
+                      icon: CupertinoIcons.forward_fill,
+                      label: 'Next track',
+                      onTap: () => _send(NowPlayingProvider.commandNextTrack),
+                    ),
+                  ],
+                ),
+              ),
+              if (progress != null)
+                Positioned(
+                  // Under the artwork's text, not under the artwork, in the roomy row.
+                  left: textLeft,
+                  right: 12,
+                  bottom: 3,
+                  height: 2,
+                  child: ExcludeSemantics(
+                    child: DecoratedBox(
+                      key: const ValueKey('now-playing-progress'),
+                      decoration: BoxDecoration(
+                        color: const Color(0x24FFFFFF),
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: progress,
+                          heightFactor: 1,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: accentColor,
+                              borderRadius: BorderRadius.circular(1),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
@@ -395,7 +499,10 @@ class _ArtworkAccentState extends State<_ArtworkAccent> {
       tween: ColorTween(end: _accent ?? const Color(0x00000000)),
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOutCubic,
-      builder: (context, color, _) => widget.builder(context, color == null || color.a < 0.01 ? null : color),
+      builder: (context, color, _) => widget.builder(
+        context,
+        color == null || color.a < 0.01 ? null : color,
+      ),
     );
   }
 }
@@ -404,7 +511,11 @@ class _ArtworkAccentState extends State<_ArtworkAccent> {
 /// it (about 700 ms). Plays once per entry, re-arms only after the pointer has
 /// left, and is off under Reduce Motion. Nothing runs while it is not playing.
 class _HoverSheen extends StatefulWidget {
-  const _HoverSheen({required this.color, required this.radius, required this.child});
+  const _HoverSheen({
+    required this.color,
+    required this.radius,
+    required this.child,
+  });
 
   final Color color;
   final BorderRadius radius;
@@ -414,7 +525,8 @@ class _HoverSheen extends StatefulWidget {
   State<_HoverSheen> createState() => _HoverSheenState();
 }
 
-class _HoverSheenState extends State<_HoverSheen> with SingleTickerProviderStateMixin {
+class _HoverSheenState extends State<_HoverSheen>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _glide = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 700),
@@ -422,14 +534,19 @@ class _HoverSheenState extends State<_HoverSheen> with SingleTickerProviderState
   bool _armed = true;
 
   void _enter() {
-    if (!_armed || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) return;
+    if (!_armed || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return;
+    }
     _armed = false;
     _glide.forward(from: 0);
   }
 
   void _exit() {
     // Short cool-down so a pointer skating along the edge cannot retrigger it.
-    Future<void>.delayed(const Duration(milliseconds: 200), () => _armed = true);
+    Future<void>.delayed(
+      const Duration(milliseconds: 200),
+      () => _armed = true,
+    );
   }
 
   @override
@@ -512,7 +629,10 @@ class _TileButton extends StatelessWidget {
           width: 28,
           height: 28,
           child: DecoratedBox(
-            decoration: BoxDecoration(shape: BoxShape.circle, color: filled ? const Color(0x1FFFFFFF) : null),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: filled ? const Color(0x1FFFFFFF) : null,
+            ),
             child: Material(
               color: Colors.transparent,
               shape: const CircleBorder(),

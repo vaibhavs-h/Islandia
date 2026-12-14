@@ -205,16 +205,16 @@ void main() {
         // The three buttons are 28 px slots, right-aligned and in order.
         expect(next.center.dx - play.center.dx, 28);
         expect(play.center.dx - prev.center.dx, 28);
-        expect(row.right - next.center.dx, 6 + 14);
-        // Progress: 2 px tall, inset 12 px from each side, 3 px above the bottom edge.
+        expect(row.right - next.center.dx, 11 + 14, reason: 'ends 11 from the edge, the column a download\'s Cancel button uses');
+        // Progress: 2 px tall, from under the text (46 in) to 12 from the right, 3 px above the bottom edge.
         final track = tester.getRect(find.byKey(const ValueKey('now-playing-progress')));
         expect(track.height, 2);
-        expect(track.left - row.left, 12);
+        expect(track.left - row.left, 46);
         expect(row.right - track.right, 12);
         expect(row.bottom - track.bottom, 3);
         // The title text stops before the first button.
         final text = tester.getRect(find.textContaining('Blinding Lights', findRichText: true));
-        expect(text.left - row.left, 42);
+        expect(text.left - row.left, 46, reason: 'the column a download\'s name starts in');
         expect(text.right, lessThanOrEqualTo(prev.left));
       });
 
@@ -266,12 +266,12 @@ void main() {
 
     await _pump(tester, nowPlayingTile(_task(), TileSize.secondary, 348, DashboardActions.none));
     expect(fillOf(), const Color(0x8CFFFFFF));
-    // 50 s of 200 s has elapsed, so the fill is a quarter of the 324 px track.
+    // 50 s of 200 s has elapsed, so the fill is a quarter of the 290 px track (it starts under the text, 46 in).
     final fill = find.descendant(
       of: find.byKey(const ValueKey('now-playing-progress')),
       matching: find.byType(FractionallySizedBox),
     );
-    expect(tester.getSize(fill).width, closeTo(324 / 4, 3));
+    expect(tester.getSize(fill).width, closeTo(290 / 4, 3));
 
     await _pump(
       tester,
@@ -288,6 +288,37 @@ void main() {
       expect(tester.getSize(find.byType(SizedBox).first), const Size(40, 24));
       expect(tester.takeException(), isNull);
       expect(chip(), findsOneWidget);
+    });
+
+    // The bars are the 2.6 pt wide containers in the chip.
+    List<double> barHeights(WidgetTester tester) => [
+      for (final box in tester.widgetList<Container>(find.byType(Container)))
+        if (box.constraints?.maxWidth == 2.6) box.constraints!.maxHeight,
+    ];
+
+    testWidgets('while playing the three bars rise and fall', (tester) async {
+      await _pump(tester, nowPlayingChip(_task(), wide: true));
+      await tester.pump(const Duration(milliseconds: 150));
+      final first = barHeights(tester);
+      expect(first, hasLength(3));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(barHeights(tester), isNot(first));
+    });
+
+    testWidgets('with Reduce Motion the bars stand still', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Material(child: Center(child: nowPlayingChip(_task(), wide: true))),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      final first = barHeights(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(first, hasLength(3));
+      expect(barHeights(tester), first);
     });
 
     testWidgets('narrow chip is 26x24', (tester) async {
