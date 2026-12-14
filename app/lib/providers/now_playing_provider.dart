@@ -138,6 +138,16 @@ class NowPlayingProvider {
     return _controlChannel.invokeMethod('send', commandId);
   }
 
+  /// Jumps to [position] in the track the pill is showing.
+  static Future<void> seek(Duration position) {
+    final target = _arbiter.controlTarget;
+    final seconds = position.inMilliseconds / 1000;
+    return _controlChannel.invokeMethod('seek', {'seconds': seconds, 'bundle': ?target});
+  }
+
+  /// Sets the playback speed (1.0 is normal), for podcasts and audiobooks.
+  static Future<void> setSpeed(double rate) => _controlChannel.invokeMethod('setSpeed', rate);
+
   /// Brings the source app to the front — deliberately just the app, not a
   /// specific browser tab or an artist/channel page, since MediaRemote's
   /// payload has nothing reliable to act on for either of those.

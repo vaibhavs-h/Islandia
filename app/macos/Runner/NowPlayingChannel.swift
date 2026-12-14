@@ -52,10 +52,24 @@ final class NowPlayingAdapter {
   }
 
   func sendCommand(_ commandId: Int) {
+    runAdapter(["send", String(commandId)])
+  }
+
+  /// Jumps the system's current player to [seconds] into the track.
+  func seek(seconds: Double) {
+    runAdapter(["seek", String(Int((max(0, seconds) * 1_000_000).rounded()))])
+  }
+
+  /// Sets the system's current player's playback speed (1.0 is normal).
+  func setSpeed(_ rate: Double) {
+    runAdapter(["speed", String(rate)])
+  }
+
+  private func runAdapter(_ arguments: [String]) {
     guard let script = scriptPath, let framework = frameworkPath else { return }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-    process.arguments = [script, framework, "send", String(commandId)]
+    process.arguments = [script, framework] + arguments
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try? process.run()
@@ -226,6 +240,29 @@ final class NowPlayingChannel: NSObject, FlutterStreamHandler {
         }
         result(ScriptedPlayer.send(bundle: bundle, command: command))
 
+      case "seek":
+        // Jump to a position in the track. [bundle] is set when the pill is driving a player brought back from
+        // behind the system's current one (see "sendTo").
+        guard let args = call.arguments as? [String: Any], let seconds = (args["seconds"] as? NSNumber)?.doubleValue
+        else {
+          result(FlutterError(code: "bad_args", message: "Expected seconds", details: nil))
+          return
+        }
+        if let bundle = args["bundle"] as? String {
+          result(ScriptedPlayer.seek(bundle: bundle, seconds: seconds))
+        } else {
+          self?.adapter.seek(seconds: seconds)
+          result(true)
+        }
+
+      case "setSpeed":
+        guard let rate = (call.arguments as? NSNumber)?.doubleValue else {
+          result(FlutterError(code: "bad_args", message: "Expected a rate", details: nil))
+          return
+        }
+        self?.adapter.setSpeed(rate)
+        result(nil)
+
       case "activateSourceApp":
         guard let bundleIdentifier = call.arguments as? String else {
           result(FlutterError(code: "bad_args", message: "Expected a bundle identifier", details: nil))
@@ -393,6 +430,22 @@ enum ScriptedPlayer {
     let source = """
       with timeout of 2 seconds
         tell application id "\(bundle)" to \(verb)
+      end timeout
+      """
+    var error: NSDictionary?
+    NSAppleScript(source: source)?.executeAndReturnError(&error)
+    return error == nil
+  }
+
+  /// Moves the player to [seconds] into the track (Spotify and Music both script `player position`).
+  static func seek(bundle: String, seconds: Double) -> Bool {
+    guard
+      scriptableApps.contains(bundle),
+      !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+    else { return false }
+    let source = """
+      with timeout of 2 seconds
+        tell application id "\(bundle)" to set player position to \(max(0, seconds))
       end timeout
       """
     var error: NSDictionary?

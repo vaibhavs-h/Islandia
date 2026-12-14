@@ -21,6 +21,9 @@ import 'package:flutter/widgets.dart';
 ///   copying in, the item being dragged out, the delete card up, or its exit
 ///   animation. Only a ringing timer/alarm is above it, so an alert can't cut
 ///   into a drag.
+/// - `screenshot`: the screenshot that was just taken, held so it can be dragged out. It covers
+///   everything below it (the Shelf included) for its short window — 5 seconds over a Shelf that is
+///   holding something, 30 otherwise — then hands back; the screenshot is gone from Islandia then.
 /// - `alert`: a brief, self-dismissing notification — Wi-Fi connect/
 ///   disconnect, low battery, a mic/camera/screen-capture indicator, an
 ///   alarm created/deleted/edited/enabled/disabled, a severe-weather or
@@ -45,7 +48,7 @@ import 'package:flutter/widgets.dart';
 ///   system entirely; see island_shell.dart's own `_privacyDots()`).
 /// - `dashboard`: the normal resting state — Weather, Battery, Wi-Fi,
 ///   Bluetooth. Shows whenever nothing higher is currently relevant.
-enum ActivityPriority { call, ringingEvent, shelfActive, alert, clock, shelf, dashboard }
+enum ActivityPriority { call, ringingEvent, shelfActive, screenshot, alert, clock, shelf, dashboard }
 
 /// The five states every activity's collapsed/expanded content is built for.
 /// `collapsing` exists so a hover that resolves mid-expand can reverse
@@ -71,6 +74,7 @@ class Activity {
     this.surface,
     this.holdCue = true,
     this.holdCueStyle = HoldCueStyle.standard,
+    this.morphBuilder,
   });
 
   /// How the countdown hairline looks and moves for this activity (see [HoldCueStyle]).
@@ -89,6 +93,12 @@ class Activity {
   final ActivityPriority priority;
   final ActivityContentBuilder collapsedBuilder;
   final ActivityContentBuilder expandedBuilder;
+
+  /// For an activity whose two views are one layout that moves between them: the shell then draws this ONE
+  /// layer for the whole expand and collapse instead of cross-fading [collapsedBuilder] with
+  /// [expandedBuilder], so elements can glide between their two places. [t] is 0 collapsed, 1 expanded,
+  /// eased. The layer is the expanded box (360 x 136), with the visible pill centred at the top of it.
+  final Widget Function(BuildContext context, double t)? morphBuilder;
 
   /// False for a pill that is only ever a glance (the mic/camera/screen
   /// indicators): tapping never opens it, and if it takes the surface while
