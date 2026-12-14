@@ -35,11 +35,22 @@ DownloadTransfer transfer({
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester, Widget Function(BuildContext) build, {double width = 400, double height = 200}) {
+  Future<void> pump(
+    WidgetTester tester,
+    Widget Function(BuildContext) build, {
+    double width = 400,
+    double height = 200,
+  }) {
     return tester.pumpWidget(
       MaterialApp(
         home: Material(
-          child: Center(child: SizedBox(width: width, height: height, child: Builder(builder: build))),
+          child: Center(
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: Builder(builder: build),
+            ),
+          ),
         ),
       ),
     );
@@ -85,7 +96,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('collapsed layout: the icon sits alone on the left and the bar starts to its right, never under it', (tester) async {
+  testWidgets('collapsed layout: the icon sits alone on the left and the bar starts to its right, never under it', (
+    tester,
+  ) async {
     final activity = buildDownloadActivity([transfer(name: 'movie.mp4')]);
     await pump(tester, (c) => activity.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
 
@@ -108,7 +121,9 @@ void main() {
     expect(find.text('99%'), findsOneWidget);
   });
 
-  testWidgets('the file-type icon slot is present in both views (plain glyph until the native icon loads)', (tester) async {
+  testWidgets('the file-type icon slot is present in both views (plain glyph until the native icon loads)', (
+    tester,
+  ) async {
     final activity = buildDownloadActivity([transfer(name: 'movie.mp4')]);
     await pump(tester, (c) => activity.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
     expect(find.byKey(const ValueKey('download-file-icon-movie.mp4')), findsOneWidget);
@@ -198,10 +213,9 @@ void main() {
 
     testWidgets('both buttons appear when the publisher supports them, and send the transfer id', (tester) async {
       var pressed = 0;
-      final activity = buildDownloadActivity(
-        [transfer(id: 'abc', pausable: true, cancellable: true)],
-        onControlPressed: () => pressed++,
-      );
+      final activity = buildDownloadActivity([
+        transfer(id: 'abc', pausable: true, cancellable: true),
+      ], onControlPressed: () => pressed++);
       await pump(tester, (c) => activity.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
 
       await tester.tap(find.byKey(const ValueKey('download-pause-resume')));
@@ -209,7 +223,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('download-cancel')));
       await tester.pump();
 
-      expect(calls.where((c) => c.method != 'fileIcon').map((c) => (c.method, c.arguments)), [('pause', 'abc'), ('cancel', 'abc')]);
+      expect(calls.where((c) => c.method != 'fileIcon').map((c) => (c.method, c.arguments)), [
+        ('pause', 'abc'),
+        ('cancel', 'abc'),
+      ]);
       expect(pressed, 2, reason: 'each press restarts the shell auto-collapse countdown');
       expect(tester.takeException(), isNull);
     });
@@ -234,7 +251,9 @@ void main() {
       expect(find.byKey(const ValueKey('download-cancel')), findsOneWidget);
     });
 
-    testWidgets('no buttons for several combined transfers, and nothing overflows with both buttons present', (tester) async {
+    testWidgets('no buttons for several combined transfers, and nothing overflows with both buttons present', (
+      tester,
+    ) async {
       final multi = buildDownloadActivity([
         transfer(pausable: true, cancellable: true),
         transfer(id: '2', name: 'b.zip', pausable: true, cancellable: true),
@@ -243,7 +262,12 @@ void main() {
       expect(find.byKey(const ValueKey('download-pause-resume')), findsNothing);
 
       final single = buildDownloadActivity([
-        transfer(name: 'An extremely long file name that should be truncated before it reaches the buttons.mkv', pausable: true, cancellable: true, seconds: 7200),
+        transfer(
+          name: 'An extremely long file name that should be truncated before it reaches the buttons.mkv',
+          pausable: true,
+          cancellable: true,
+          seconds: 7200,
+        ),
       ]);
       await pump(tester, (c) => single.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
       expect(tester.takeException(), isNull);
@@ -308,14 +332,20 @@ void main() {
       expect(a.id, isNot(b.id));
     });
 
-    testWidgets('collapsed shows the file icon slot, the name and a green "Download Complete" headline', (tester) async {
+    testWidgets('collapsed shows the file icon slot, the name and a green "Download Complete" headline', (
+      tester,
+    ) async {
       final a = buildDownloadCompleteActivity(name: 'a.zip', operation: TransferOperation.downloading);
       await pump(tester, (c) => a.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
       expect(find.text('a.zip'), findsOneWidget);
       expect(find.text('Download Complete'), findsOneWidget);
       expect(find.byType(CheckPop), findsOneWidget);
       expect(find.byKey(const ValueKey('download-file-icon-a.zip')), findsOneWidget);
-      expect(tester.widget<Text>(find.text('a.zip')).style!.fontSize, lessThanOrEqualTo(12), reason: 'the collapsed name stays small next to the headline');
+      expect(
+        tester.widget<Text>(find.text('a.zip')).style!.fontSize,
+        lessThanOrEqualTo(12),
+        reason: 'the collapsed name stays small next to the headline',
+      );
 
       final b = buildDownloadCompleteActivity(name: 'b.zip', operation: TransferOperation.copying);
       await pump(tester, (c) => b.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
@@ -323,28 +353,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('expanded matches the design: badge on the icon, headline, name, "size · kind" (never "Just now"), full-width button', (tester) async {
-      final a = buildDownloadCompleteActivity(
-        name: 'Holiday-Photos.zip',
-        operation: TransferOperation.downloading,
-        path: '/Users/me/Downloads/Holiday-Photos.zip',
-        sizeBytes: 636 * 1024,
-        kind: 'ZIP Archive',
-      );
-      await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
+    testWidgets(
+      'expanded matches the design: badge on the icon, headline, name, "size · kind" (never "Just now"), full-width button',
+      (tester) async {
+        final a = buildDownloadCompleteActivity(
+          name: 'Holiday-Photos.zip',
+          operation: TransferOperation.downloading,
+          path: '/Users/me/Downloads/Holiday-Photos.zip',
+          sizeBytes: 636 * 1024,
+          kind: 'ZIP Archive',
+        );
+        await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
 
-      expect(find.text('Download Complete'), findsOneWidget);
-      expect(find.text('Holiday-Photos.zip'), findsOneWidget);
-      expect(find.text('636 KB · ZIP Archive'), findsOneWidget);
-      expect(find.textContaining('Just now'), findsNothing);
-      expect(find.byKey(const ValueKey('download-complete-badge')), findsOneWidget);
-      expect(find.text('Show in Finder'), findsOneWidget);
+        expect(find.text('Download Complete'), findsOneWidget);
+        expect(find.text('Holiday-Photos.zip'), findsOneWidget);
+        expect(find.text('636 KB · ZIP Archive'), findsOneWidget);
+        expect(find.textContaining('Just now'), findsNothing);
+        expect(find.byKey(const ValueKey('download-complete-badge')), findsOneWidget);
+        expect(find.text('Show in Finder'), findsOneWidget);
 
-      // The button spans the card's width (inside its 16px padding).
-      final buttonRect = tester.getRect(find.byKey(const ValueKey('download-show-in-finder')));
-      expect(buttonRect.width, closeTo(360 - 32, 1));
-      expect(tester.takeException(), isNull);
-    });
+        // The button spans the card's width (inside its 16px padding).
+        final buttonRect = tester.getRect(find.byKey(const ValueKey('download-show-in-finder')));
+        expect(buttonRect.width, closeTo(360 - 32, 1));
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     test('completedDetailLine and completedSizeText follow Finder style', () {
       expect(completedSizeText(636 * 1024), '636 KB');
@@ -359,7 +392,9 @@ void main() {
       expect(completedDetailLine(kind: 'JPEG image'), 'JPEG Image');
     });
 
-    testWidgets('expanded shows icon, name and a Show in Finder button that reveals the path and restarts the clock', (tester) async {
+    testWidgets('expanded shows icon, name and a Show in Finder button that reveals the path and restarts the clock', (
+      tester,
+    ) async {
       var pressed = 0;
       final a = buildDownloadCompleteActivity(
         name: 'report.pdf',
@@ -381,6 +416,23 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('pressing Show in Finder ends the card a moment later, not at once', (tester) async {
+      var revealed = 0;
+      final a = buildDownloadCompleteActivity(
+        name: 'report.pdf',
+        operation: TransferOperation.downloading,
+        path: '/Users/me/Downloads/report.pdf',
+        onRevealed: () => revealed++,
+      );
+      await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
+
+      await tester.tap(find.byKey(const ValueKey('download-show-in-finder')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(revealed, 0, reason: 'the press has time to register first');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(revealed, 1, reason: 'then the user has gone to Finder, so the card is done');
+    });
+
     testWidgets('no button when native could not say where the file went', (tester) async {
       final a = buildDownloadCompleteActivity(name: 'x.bin', operation: TransferOperation.downloading);
       await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);
@@ -389,7 +441,11 @@ void main() {
 
     testWidgets('long names do not overflow in either view', (tester) async {
       const longName = 'An extremely long file name that will never fit anywhere in the island at all, ever.tar.gz';
-      final a = buildDownloadCompleteActivity(name: longName, operation: TransferOperation.downloading, path: '/x/$longName');
+      final a = buildDownloadCompleteActivity(
+        name: longName,
+        operation: TransferOperation.downloading,
+        path: '/x/$longName',
+      );
       await pump(tester, (c) => a.collapsedBuilder(c, LifecycleState.collapsed), width: 253, height: 41);
       expect(tester.takeException(), isNull);
       await pump(tester, (c) => a.expandedBuilder(c, LifecycleState.expanded), width: 360, height: 136);

@@ -90,6 +90,7 @@ Activity buildDownloadCompleteActivity({
   int? sizeBytes,
   String? kind,
   VoidCallback? onControlPressed,
+  VoidCallback? onRevealed,
 }) {
   _downloadCompleteSequence++;
   return Activity(
@@ -105,6 +106,7 @@ Activity buildDownloadCompleteActivity({
       kind: kind,
       expanded: false,
       onControlPressed: onControlPressed,
+      onRevealed: onRevealed,
     ),
     expandedBuilder: (context, state) => _DownloadCompleteContent(
       name: name,
@@ -114,6 +116,7 @@ Activity buildDownloadCompleteActivity({
       kind: kind,
       expanded: true,
       onControlPressed: onControlPressed,
+      onRevealed: onRevealed,
     ),
   );
 }
@@ -521,6 +524,7 @@ class _DownloadCompleteContent extends StatelessWidget {
     required this.kind,
     required this.expanded,
     required this.onControlPressed,
+    this.onRevealed,
   });
 
   final String name;
@@ -530,6 +534,9 @@ class _DownloadCompleteContent extends StatelessWidget {
   final String? kind;
   final bool expanded;
   final VoidCallback? onControlPressed;
+
+  /// Called a moment after Show in Finder is pressed: the user has gone to Finder, so the card is done.
+  final VoidCallback? onRevealed;
 
   @override
   Widget build(BuildContext context) {
@@ -708,6 +715,9 @@ class _DownloadCompleteContent extends StatelessWidget {
     if (p != null) DownloadControl.reveal(p);
     // Counts as an interaction: the shell restarts the card's 5s clock.
     onControlPressed?.call();
+    // Then the card goes, shortly after the press has registered.
+    final done = onRevealed;
+    if (done != null) Future<void>.delayed(const Duration(milliseconds: 600), done);
   }
 }
 

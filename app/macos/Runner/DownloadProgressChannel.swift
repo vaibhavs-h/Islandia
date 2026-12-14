@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import SQLite3
 import UniformTypeIdentifiers
 
 /// Download / file-transfer progress (§05, Phase 4) — the same live
@@ -34,6 +35,14 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
   private var tracked: [ObjectIdentifier: Tracked] = [:]
   private var timer: Timer?
   private var lastEmittedActive: NSArray?
+
+  /// The real name of a download the browser is still writing to a temporary name (Chromium's "Unconfirmed
+  /// 456265.crdownload"), by that temporary file's path. The browser's download history knows the name; see
+  /// [BrowserDownloadNames].
+  private var realNames: [String: String] = [:]
+  private var nextLookup: [String: Date] = [:]
+  private var lookupTries: [String: Int] = [:]
+  private var lookingUp: Set<String> = []
 
   private final class Tracked {
     let progress: Progress
@@ -168,17 +177,83 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
     guard let entry = tracked.removeValue(forKey: ObjectIdentifier(progress)) else { return }
     if entry.hasEverHadURL {
       let completed = !progress.isCancelled && max(entry.lastFraction, progress.fractionCompleted) >= 0.99
-      var finished: [String: Any] = ["type": "finished", "name": entry.lastName, "operation": entry.lastOperation, "completed": completed]
-      if let url = entry.lastURL {
-        let final = Self.finalURL(for: url)
-        finished["path"] = final.path
-        if let size = Self.fileSize(final: final, partial: url, reportedTotal: entry.lastTotalUnits) { finished["sizeBytes"] = size }
-        if let kind = Self.kindDescription(for: final) { finished["kind"] = kind }
+      let finished: [String: Any] = ["type": "finished", "name": entry.lastName, "operation": entry.lastOperation, "completed": completed]
+      if let url = entry.lastURL, Self.needsLookup(url), realNames[url.path] == nil {
+        // Still under the browser's temporary name. Its history may know the real one; failing that, the finished
+        // file will turn up in the folder under it a moment after the browser renames it. Wait a little for that
+        // rather than showing "Unconfirmed 123456" on the finished card.
+        if let name = BrowserDownloadNames.lookup(partialPath: url.path) { realNames[url.path] = name }
+        if realNames[url.path] == nil && completed {
+          awaitRenamedFile(for: url, entry: entry, base: finished, tries: 0)
+        } else {
+          emitFinished(finished, entry: entry)
+        }
+      } else {
+        emitFinished(finished, entry: entry)
       }
-      eventSink?(finished)
     }
     publishActive()
     if tracked.isEmpty { stopTimer() }
+  }
+
+  /// Sends the finished card for [entry], with the real file (its size and kind) when its path is known.
+  private func emitFinished(_ base: [String: Any], entry: Tracked) {
+    var finished = base
+    if let url = entry.lastURL {
+      if let name = realNames[url.path] { finished["name"] = name }
+      let final = realNames[url.path].map { url.deletingLastPathComponent().appendingPathComponent($0) }
+        ?? Self.finalURL(for: url)
+      finished["path"] = final.path
+      if let size = Self.fileSize(final: final, partial: url, reportedTotal: entry.lastTotalUnits) { finished["sizeBytes"] = size }
+      if let kind = Self.kindDescription(for: final) { finished["kind"] = kind }
+    }
+    eventSink?(finished)
+  }
+
+  /// Looks for the finished file for up to three seconds (the browser renames the temporary file just after it
+  /// stops publishing progress), then sends the finished card with whatever name is known.
+  private func awaitRenamedFile(for partial: URL, entry: Tracked, base: [String: Any], tries: Int) {
+    if let found = Self.renamedFile(near: partial, expectedSize: entry.lastTotalUnits) {
+      realNames[partial.path] = found.lastPathComponent
+      emitFinished(base, entry: entry)
+      return
+    }
+    if tries >= 10 {
+      emitFinished(base, entry: entry)
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+      self?.awaitRenamedFile(for: partial, entry: entry, base: base, tries: tries + 1)
+    }
+  }
+
+  /// The file the browser renamed [partial] to: a finished (not partial) file in the same folder that appeared in
+  /// the last half minute, preferring the one whose size matches the download's, else the newest.
+  private static func renamedFile(near partial: URL, expectedSize: Int64) -> URL? {
+    let folder = partial.deletingLastPathComponent()
+    let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .isDirectoryKey]
+    guard
+      let files = try? FileManager.default.contentsOfDirectory(
+        at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+    else { return nil }
+    let cutoff = Date().addingTimeInterval(-30)
+    var best: (url: URL, score: Double, when: Date)?
+    for url in files where !partialExtensions.contains(url.pathExtension.lowercased()) {
+      guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isDirectory != true else { continue }
+      let when = max(values.contentModificationDate ?? .distantPast, values.creationDate ?? .distantPast)
+      guard when > cutoff else { continue }
+      var score = 0.0
+      if expectedSize >= 4096, let size = values.fileSize, size > 0 {
+        // Within two percent of the size the download reported: almost certainly this one.
+        if abs(Double(size) - Double(expectedSize)) / Double(expectedSize) < 0.02 { score = 1 }
+      }
+      if best == nil || score > best!.score || (score == best!.score && when > best!.when) {
+        best = (url, score, when)
+      }
+    }
+    // With a known size, only a file of that size will do (another file saved at the same time is not this one).
+    if expectedSize >= 4096, (best?.score ?? 0) < 1 { return nil }
+    return best?.url
   }
 
   private func startTimerIfNeeded() {
@@ -204,7 +279,7 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
       _ = progress.userInfo
       guard let url = progress.fileURL else { continue }
       entry.hasEverHadURL = true
-      entry.lastName = Self.displayName(for: url)
+      entry.lastName = realName(for: url)
       entry.lastURL = url
       entry.lastTotalUnits = progress.totalUnitCount
       entry.lastFraction = progress.fractionCompleted
@@ -236,6 +311,34 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
   /// Browsers write to a temporary partial file and rename on completion —
   /// the user cares about the real file's name, not `.crdownload`.
   private static let partialExtensions: Set<String> = ["crdownload", "download", "part", "partial", "opdownload", "unconfirmed"]
+
+  /// A Chromium download that is still under its temporary "Unconfirmed 123456" name.
+  private static func needsLookup(_ url: URL) -> Bool {
+    url.pathExtension.lowercased() == "crdownload" && url.deletingPathExtension().lastPathComponent.hasPrefix("Unconfirmed ")
+  }
+
+  /// The name to show for a partial file: the real one once the browser's history has given it, else the
+  /// partial file's own name. Looks it up in the background (about every 2 seconds, ten times at most).
+  private func realName(for url: URL) -> String {
+    if let known = realNames[url.path] { return known }
+    if Self.needsLookup(url), !lookingUp.contains(url.path), (lookupTries[url.path] ?? 0) < 10,
+      (nextLookup[url.path] ?? .distantPast).timeIntervalSinceNow <= 0
+    {
+      let path = url.path
+      lookingUp.insert(path)
+      lookupTries[path, default: 0] += 1
+      DispatchQueue.global(qos: .utility).async { [weak self] in
+        let name = BrowserDownloadNames.lookup(partialPath: path)
+        DispatchQueue.main.async {
+          guard let self else { return }
+          self.lookingUp.remove(path)
+          self.nextLookup[path] = Date().addingTimeInterval(2)
+          if let name { self.realNames[path] = name }
+        }
+      }
+    }
+    return Self.displayName(for: url)
+  }
 
   /// Where the finished file ends up: the partial file's own path minus its
   /// temporary suffix (browsers rename it in place on completion).
@@ -283,5 +386,60 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
     case .duplicating: return "duplicating"
     default: return "other"
     }
+  }
+}
+
+
+/// The real names of downloads a Chromium browser (Brave, Chrome, Edge, Vivaldi, Arc, Opera) is still writing
+/// under a temporary "Unconfirmed 123456.crdownload" name. The browser records each download, with the name it
+/// will end up with, in its History database, so the name is read from there. The database is kept open and
+/// locked by the browser, so a copy is read. Reading another app's data may make macOS ask for permission the
+/// first time; without it nothing is found and the temporary name is shown as before.
+enum BrowserDownloadNames {
+  private static let roots = [
+    "BraveSoftware/Brave-Browser", "Google/Chrome", "Microsoft Edge", "Vivaldi", "Arc/User Data", "Chromium",
+    "com.operasoftware.Opera",
+  ]
+  private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+  /// The file name the download whose temporary file is at [partialPath] will have, if a browser knows it.
+  static func lookup(partialPath: String) -> String? {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    for root in roots {
+      let base = support.appendingPathComponent(root)
+      guard let profiles = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { continue }
+      for profile in profiles.sorted() where profile == "Default" || profile.hasPrefix("Profile ") {
+        let history = base.appendingPathComponent(profile).appendingPathComponent("History")
+        if let name = query(history, partialPath: partialPath) { return name }
+      }
+    }
+    return nil
+  }
+
+  static func query(_ history: URL, partialPath: String) -> String? {
+    guard FileManager.default.fileExists(atPath: history.path) else { return nil }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("islandia-history-\(UUID().uuidString)")
+    do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { return nil }
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let copy = folder.appendingPathComponent("History")
+    do { try FileManager.default.copyItem(at: history, to: copy) } catch { return nil }
+    for suffix in ["-journal", "-wal", "-shm"] {
+      let source = URL(fileURLWithPath: history.path + suffix)
+      if FileManager.default.fileExists(atPath: source.path) {
+        try? FileManager.default.copyItem(at: source, to: URL(fileURLWithPath: copy.path + suffix))
+      }
+    }
+    var db: OpaquePointer?
+    guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+    defer { sqlite3_close(db) }
+    var statement: OpaquePointer?
+    let sql = "SELECT target_path FROM downloads WHERE current_path = ?1 ORDER BY id DESC LIMIT 1"
+    guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+    defer { sqlite3_finalize(statement) }
+    sqlite3_bind_text(statement, 1, partialPath, -1, transient)
+    guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
+    let target = String(cString: text)
+    guard !target.isEmpty else { return nil }
+    return (target as NSString).lastPathComponent
   }
 }
