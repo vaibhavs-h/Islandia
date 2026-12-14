@@ -1,4 +1,5 @@
 import Cocoa
+import Combine
 import SwiftUI
 
 /// What the lock-screen card shows. Dart pushes a fresh reading whenever the track, the play
