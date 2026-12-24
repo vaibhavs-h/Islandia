@@ -10,7 +10,7 @@ import 'ringing_card.dart';
 
 /// Which of the two views [buildClockAwarenessActivity] should currently
 /// show. A stopwatch running alongside a timer is the only case where these
-/// compete for the same slot — see [selectClockAwarenessView].
+/// compete for the same slot — see resolveClockTierWinner in island_shell.dart.
 enum ClockAwarenessView { stopwatch, timer }
 
 /// How close to firing a running timer has to be before it preempts a
@@ -28,38 +28,6 @@ const Duration timerPreemptWindow = Duration(seconds: 10);
 /// stopwatch/timer/Now-Playing resolver for the full confirmed algorithm
 /// this constant is one piece of.
 const Duration timerVsNowPlayingPreemptWindow = Duration(minutes: 1);
-
-/// Decides stopwatch vs timer for a given snapshot, given what was showing
-/// a moment ago. Kept as its own pure function (no widgets, no Activity)
-/// specifically so the handback rule is unit-testable without pumping a
-/// widget tree: a timer within its last 10 seconds — or whose alarm is
-/// still ringing, unresolved — takes the slot from a running stopwatch;
-/// once the alarm stops ringing, the stopwatch (if still running) takes it
-/// back. Outside of that contest, whichever of the two actually has
-/// something running just shows on its own.
-///
-/// [wasShowing] only matters for the ordinary (non-ringing) handback: once
-/// a timer that won the stopwatch contest actually stops being soonest (it
-/// was cancelled, or a fresh shorter timer was started), a running
-/// stopwatch reclaims the view on the very next tick rather than lingering.
-///
-/// A ringing timer is deliberately NOT this function's concern at all
-/// anymore — see [buildTimerRingingActivity]'s doc comment: island_shell.dart
-/// pulls that case out into its own `ringingEvent`-tier activity before this
-/// function is ever consulted, so [ClockAwarenessSnapshot.isAlarmRinging]
-/// (confusingly named — the *timer* ringing flag) plays no role here.
-ClockAwarenessView? selectClockAwarenessView(ClockAwarenessSnapshot snapshot, ClockAwarenessView? wasShowing) {
-  final soonest = snapshot.soonest;
-  final hasStopwatch = snapshot.stopwatch != null;
-  final timerInPreemptWindow = soonest != null && soonest.remaining <= timerPreemptWindow;
-
-  if (wasShowing == ClockAwarenessView.timer && soonest != null && !hasStopwatch) return ClockAwarenessView.timer;
-
-  if (hasStopwatch) {
-    return timerInPreemptWindow ? ClockAwarenessView.timer : ClockAwarenessView.stopwatch;
-  }
-  return soonest != null ? ClockAwarenessView.timer : null;
-}
 
 /// Real macOS Clock app awareness (§v1: timer + stopwatch). One activity id
 /// for both views — they're two faces of the same ongoing "what's Clock
@@ -85,7 +53,7 @@ ClockAwarenessView? selectClockAwarenessView(ClockAwarenessSnapshot snapshot, Cl
 /// designs it replaced: a data-override that got permanently stuck live,
 /// then a short fixed-expiry version that let a stopwatch reclaim the view
 /// slot too soon). While that flag is set, island_shell.dart forces the
-/// timer view to stay selected regardless of what selectClockAwarenessView
+/// timer view to stay selected regardless of what resolveClockTierWinner
 /// would otherwise decide — the actual frozen *display* when the timer
 /// then vanishes from live data lives entirely in _TimerExpanded's own
 /// widget state below; this parameter is the one piece of the mechanism

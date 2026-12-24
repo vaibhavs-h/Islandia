@@ -19,7 +19,6 @@
   --accent-ink: #141416;
   --accent-text: #ff5a5f;
   --focus-ring: #ff5a5f;
-  --pill-black: #000000;
   color-scheme: dark;
 }
 
@@ -41,7 +40,6 @@
   --accent-ink: #141416;
   --accent-text: #b82228;
   --focus-ring: #b82228;
-  --pill-black: #000000;
   color-scheme: light;
 }
 
@@ -59,11 +57,8 @@
   --color-hard: var(--border);
   --color-subtle: var(--border-subtle);
   --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
   --color-accent-text: var(--accent-text);
-  --radius-card: 8px;
-  --radius-control: 6px;
   --shadow-card: 4px 4px 0 0 var(--shadow-color);
   --shadow-raised: 4px 4px 0 0 var(--accent);
   --shadow-hero: 6px 6px 0 0 var(--shadow-color);
@@ -77,7 +72,6 @@
   --dur-press: 60ms;
   --dur-hover: 100ms;
   --dur-release: 160ms;
-  --dur-collapse: 250ms;
   --dur-expand: 340ms;
   --dur-reveal: 380ms;
   --ease-expand: cubic-bezier(0.16, 1, 0.3, 1);

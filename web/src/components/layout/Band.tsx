@@ -5,21 +5,19 @@ export default function Band({
   id,
   tag,
   variant,
-  className,
   compact = false,
   children,
 }: {
   id?: string;
   tag?: string;
   variant: "a" | "b";
-  className?: string;
   compact?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <section
       id={id}
-      className={cn(variant === "a" ? "band-a" : "band-b", "relative scroll-mt-16", className)}
+      className={cn(variant === "a" ? "band-a" : "band-b", "relative scroll-mt-16")}
       style={{ ["--tag-bg" as string]: variant === "a" ? "var(--bg-band-a)" : "var(--bg-band-b)" }}
     >
       {tag ? <BandRule tag={tag} /> : null}

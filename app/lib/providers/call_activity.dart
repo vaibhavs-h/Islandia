@@ -15,11 +15,6 @@ export 'call_pill_parts.dart' show CallAppMark, CallBrand;
 /// a second call replaces the first inside it (see [_CallSwitcher]).
 const String callActivityId = 'call';
 
-/// Colours the call pills add to the dashboard's tokens.
-abstract final class CallColors {
-  static const Color green = DashColors.charging; // #30D158
-}
-
 /// Called when a button on the pill is pressed.
 typedef CallActionHandler = void Function(CallEvent event, CallAction action);
 

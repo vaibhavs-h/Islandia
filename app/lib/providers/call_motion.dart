@@ -1,5 +1,4 @@
 import 'package:flutter/animation.dart';
-import 'package:flutter/physics.dart';
 
 import '../shell/motion.dart';
 import '../shell/spring_curve.dart';
@@ -31,13 +30,6 @@ final Curve kCurveSettle = SpringCurve(stiffness: 340, damping: 36, settle: Call
 
 /// A symmetric S-curve: the live dot's breathing and the calm green-to-grey settle.
 const Curve kCurveBreath = Cubic(0.45, 0.05, 0.55, 0.95);
-
-/// Animates [controller] to [target] on [kSpringSettle], keeping its current velocity so an
-/// interruption never jumps.
-TickerFuture animateSettle(AnimationController controller, double target) {
-  final simulation = SpringSimulation(kSpringSettle, controller.value, target, controller.velocity);
-  return controller.animateWith(simulation);
-}
 
 /// The spec's timings (milliseconds unless noted).
 abstract final class CallMotion {
@@ -97,7 +89,3 @@ abstract final class CallMotion {
   /// The spring's settling time as a duration (for [kCurveSettle]).
   static const Duration settle = Duration(milliseconds: 280);
 }
-
-/// 0..1 progress of a part that starts [startMs] into a clock of [totalMs] and lasts [durationMs].
-double stageProgress(double clock, int totalMs, int startMs, int durationMs) =>
-    ((clock * totalMs - startMs) / durationMs).clamp(0.0, 1.0);

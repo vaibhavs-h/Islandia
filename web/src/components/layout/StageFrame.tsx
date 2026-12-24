@@ -1,30 +1,8 @@
-import { cn } from "@/lib/utils";
-
-/** A recessed Level 3 stage: 2 px border, hard shadow, inner hairline, optional corner marks. */
-export default function StageFrame({
-  children,
-  className,
-  marks = false,
-  caption,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  marks?: boolean;
-  caption?: string;
-}) {
+/** A recessed Level 3 stage: 2 px border, hard shadow and an inner hairline, with a caption. */
+export default function StageFrame({ children, caption }: { children: React.ReactNode; caption?: string }) {
   return (
     <figure className="m-0">
-      <div className={cn("stage", marks && "marks", className)}>
-        {marks ? (
-          <>
-            <i />
-            <i />
-            <i />
-            <i />
-          </>
-        ) : null}
-        {children}
-      </div>
+      <div className="stage">{children}</div>
       {caption ? <figcaption className="t-caption mt-3">{caption}</figcaption> : null}
     </figure>
   );

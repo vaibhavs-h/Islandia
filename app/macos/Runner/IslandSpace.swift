@@ -80,14 +80,6 @@ final class IslandSpace {
     return created
   }
 
-  /// Puts [window] into [target] (and takes it out of every other); true once the window server
-  /// confirms it is there.
-  func attach(_ window: NSWindow, toSpace target: Int32) -> Bool {
-    guard window.windowNumber > 0, let symbols = load() else { return false }
-    _ = add(window, to: target, symbols)
-    return spaces(of: window).contains(target)
-  }
-
   private func add(_ window: NSWindow, to target: Int32, _ symbols: Symbols) -> Int32 {
     let windows = [NSNumber(value: window.windowNumber)] as CFArray
     // 7 is the option mask the system's own overlays use: put the window in

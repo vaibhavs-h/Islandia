@@ -60,9 +60,8 @@ import 'spring_curve.dart';
 enum ClockTierWinner { stopwatch, timer, nowPlaying, none }
 
 /// Pure decision function for [ClockTierWinner] — kept free of widgets and
-/// state (just like clock_awareness_activity.dart's own
-/// selectClockAwarenessView) so the exact user-confirmed algorithm is
-/// unit-testable without pumping a widget tree.
+/// state, so the exact user-confirmed algorithm is unit-testable without
+/// pumping a widget tree.
 ///
 /// The algorithm, verbatim from what was confirmed:
 /// - Stopwatch running: Stopwatch wins, UNLESS a timer is running with

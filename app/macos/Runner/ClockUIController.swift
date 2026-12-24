@@ -186,29 +186,4 @@ enum ClockUIController {
     return nil
   }
 
-  /// Temporary live-debugging aid — prints every element's role/title/
-  /// description, the same way the original Stopwatch AX-tree dump that
-  /// caught the AXDescription-not-AXTitle quirk worked. Not meant to ship
-  /// long-term; callers wire it in only while chasing a specific "button
-  /// not found" report, same as ClockStopwatchController's own now-removed
-  /// prints during its earlier debugging round.
-  static func dumpTree(_ element: AXUIElement, depth: Int = 0, maxDepth: Int = 8) {
-    guard depth <= maxDepth else { return }
-    var roleRef: CFTypeRef?
-    var titleRef: CFTypeRef?
-    var descRef: CFTypeRef?
-    _ = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
-    _ = AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef)
-    _ = AXUIElementCopyAttributeValue(element, kAXDescriptionAttribute as CFString, &descRef)
-    let indent = String(repeating: "  ", count: depth)
-    print("\(indent)\(String(describing: roleRef)) title=\(String(describing: titleRef)) desc=\(String(describing: descRef))")
-    var childrenRef: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-      let children = childrenRef as? [AXUIElement]
-    else { return }
-    for child in children {
-      dumpTree(child, depth: depth + 1, maxDepth: maxDepth)
-    }
-  }
 }

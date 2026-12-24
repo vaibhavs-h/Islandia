@@ -2,21 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../engine/activity.dart';
 import '../shell/motion_widgets.dart';
-import 'bluetooth_battery_provider.dart';
-
-/// Real Bluetooth accessory battery (§04/§05, alpha) — see
-/// BluetoothBatteryProvider for what this is (and isn't) scoped to. [devices]
-/// is never empty here — the shell only registers this activity while at
-/// least one device is reporting.
-Activity buildBluetoothBatteryActivity(List<BluetoothDeviceBattery> devices) {
-  final sorted = sortedByBatteryAscending(devices);
-  return Activity(
-    id: 'bluetooth-battery',
-    priority: ActivityPriority.dashboard,
-    collapsedBuilder: (context, state) => _BluetoothBatteryCollapsed(devices: sorted),
-    expandedBuilder: (context, state) => _BluetoothBatteryExpanded(devices: sorted),
-  );
-}
 
 /// Each call gets its own id (see buildBluetoothConnectionActivity) instead
 /// of sharing one fixed string — a fast connect-then-disconnect needs to
@@ -125,86 +110,4 @@ IconData _batteryIconFor(int percent) {
   if (percent <= 10) return Icons.battery_alert;
   if (percent <= 50) return Icons.battery_3_bar;
   return Icons.battery_full;
-}
-
-class _BluetoothBatteryCollapsed extends StatelessWidget {
-  const _BluetoothBatteryCollapsed({required this.devices});
-
-  final List<BluetoothDeviceBattery> devices;
-
-  @override
-  Widget build(BuildContext context) {
-    final lowest = devices.first;
-    final extra = devices.length - 1;
-    return Semantics(
-      label: '${lowest.name}, ${lowest.batteryPercent} percent'
-          '${extra > 0 ? ', and $extra other Bluetooth device${extra == 1 ? '' : 's'}' : ''}.',
-      excludeSemantics: true,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.bluetooth, color: Colors.white, size: 16),
-            const SizedBox(width: 7),
-            Icon(_batteryIconFor(lowest.batteryPercent), color: Colors.white, size: 18),
-            const SizedBox(width: 6),
-            Text('${lowest.batteryPercent}%', style: const TextStyle(color: Colors.white, fontSize: 15)),
-            if (extra > 0) ...[
-              const SizedBox(width: 6),
-              Text('+$extra', style: const TextStyle(color: Colors.white60, fontSize: 13)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BluetoothBatteryExpanded extends StatelessWidget {
-  const _BluetoothBatteryExpanded({required this.devices});
-
-  final List<BluetoothDeviceBattery> devices;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final device in devices) ...[
-            Semantics(
-              label: '${device.name}, ${device.batteryPercent} percent.',
-              excludeSemantics: true,
-              child: Row(
-                children: [
-                  StagedIcon(child: Icon(_batteryIconFor(device.batteryPercent), color: Colors.white, size: 18)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: StagedText(
-                      child: Text(
-                        device.name,
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  StagedText(
-                    child: Text(
-                      '${device.batteryPercent}%',
-                      style: const TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (device != devices.last) const SizedBox(height: 8),
-          ],
-        ],
-      ),
-    );
-  }
 }
