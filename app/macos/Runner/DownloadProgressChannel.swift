@@ -66,6 +66,8 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
       binaryMessenger: controller.engine.binaryMessenger
     )
     channel.setStreamHandler(self)
+    // A quit in the middle of a lookup leaves a copy of the browser's history behind.
+    BrowserDownloadNames.queue.async { BrowserDownloadNames.removeLeftovers() }
 
     let control = FlutterMethodChannel(
       name: "islandia/downloads/control",
@@ -182,11 +184,18 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
         // Still under the browser's temporary name. Its history may know the real one; failing that, the finished
         // file will turn up in the folder under it a moment after the browser renames it. Wait a little for that
         // rather than showing "Unconfirmed 123456" on the finished card.
-        if let name = BrowserDownloadNames.lookup(partialPath: url.path) { realNames[url.path] = name }
-        if realNames[url.path] == nil && completed {
-          awaitRenamedFile(for: url, entry: entry, base: finished, tries: 0)
-        } else {
-          emitFinished(finished, entry: entry)
+        let path = url.path
+        BrowserDownloadNames.queue.async { [weak self] in
+          let name = BrowserDownloadNames.lookup(partialPath: path)
+          DispatchQueue.main.async {
+            guard let self else { return }
+            if let name { self.realNames[path] = name }
+            if self.realNames[path] == nil && completed {
+              self.awaitRenamedFile(for: url, entry: entry, base: finished, tries: 0)
+            } else {
+              self.emitFinished(finished, entry: entry)
+            }
+          }
         }
       } else {
         emitFinished(finished, entry: entry)
@@ -327,7 +336,7 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
       let path = url.path
       lookingUp.insert(path)
       lookupTries[path, default: 0] += 1
-      DispatchQueue.global(qos: .utility).async { [weak self] in
+      BrowserDownloadNames.queue.async { [weak self] in
         let name = BrowserDownloadNames.lookup(partialPath: path)
         DispatchQueue.main.async {
           guard let self else { return }
@@ -393,7 +402,8 @@ final class DownloadProgressChannel: NSObject, FlutterStreamHandler, @unchecked 
 /// The real names of downloads a Chromium browser (Brave, Chrome, Edge, Vivaldi, Arc, Opera) is still writing
 /// under a temporary "Unconfirmed 123456.crdownload" name. The browser records each download, with the name it
 /// will end up with, in its History database, so the name is read from there. The database is kept open and
-/// locked by the browser, so a copy is read. Reading another app's data may make macOS ask for permission the
+/// locked by the browser, so a copy is read, and removed again at once. It is copied only when it has changed
+/// since the last look, and only on [queue]. Reading another app's data may make macOS ask for permission the
 /// first time; without it nothing is found and the temporary name is shown as before.
 enum BrowserDownloadNames {
   private static let roots = [
@@ -402,9 +412,39 @@ enum BrowserDownloadNames {
   ]
   private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+  /// Every lookup runs here, one at a time: never on the main thread, never two copies at once.
+  static let queue = DispatchQueue(label: "islandia.browser-download-names", qos: .utility)
+
+  private static let leftoverPrefix = "islandia-history-"
+  /// How each history database looked when it last had no answer, by partial file and database.
+  /// Only touched on [queue].
+  private static var seen: [String: String] = [:]
+  /// Replaceable so a test can count the copies.
+  static var copyFile: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+
+  /// Deletes history copies that an earlier run did not get to remove.
+  static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory) {
+    let contents = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    for url in contents where url.lastPathComponent.hasPrefix(leftoverPrefix) {
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+
+  /// Size and modification time of the database and the files SQLite keeps beside it.
+  private static func state(of history: URL) -> String {
+    ["", "-journal", "-wal"].map { suffix in
+      let attributes = (try? FileManager.default.attributesOfItem(atPath: history.path + suffix)) ?? [:]
+      let size = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+      let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+      return "\(size):\(modified)"
+    }.joined(separator: ",")
+  }
+
   /// The file name the download whose temporary file is at [partialPath] will have, if a browser knows it.
-  static func lookup(partialPath: String) -> String? {
-    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+  static func lookup(
+    partialPath: String,
+    in support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+  ) -> String? {
     for root in roots {
       let base = support.appendingPathComponent(root)
       guard let profiles = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { continue }
@@ -418,15 +458,19 @@ enum BrowserDownloadNames {
 
   static func query(_ history: URL, partialPath: String) -> String? {
     guard FileManager.default.fileExists(atPath: history.path) else { return nil }
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("islandia-history-\(UUID().uuidString)")
+    // Taken before the copy, so a write during the copy is looked at again next time.
+    let key = partialPath + "|" + history.path
+    let before = state(of: history)
+    if seen[key] == before { return nil }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(leftoverPrefix + UUID().uuidString)
     do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { return nil }
     defer { try? FileManager.default.removeItem(at: folder) }
     let copy = folder.appendingPathComponent("History")
-    do { try FileManager.default.copyItem(at: history, to: copy) } catch { return nil }
+    do { try copyFile(history, copy) } catch { return nil }
     for suffix in ["-journal", "-wal", "-shm"] {
       let source = URL(fileURLWithPath: history.path + suffix)
       if FileManager.default.fileExists(atPath: source.path) {
-        try? FileManager.default.copyItem(at: source, to: URL(fileURLWithPath: copy.path + suffix))
+        try? copyFile(source, URL(fileURLWithPath: copy.path + suffix))
       }
     }
     var db: OpaquePointer?
@@ -437,7 +481,13 @@ enum BrowserDownloadNames {
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
     defer { sqlite3_finalize(statement) }
     sqlite3_bind_text(statement, 1, partialPath, -1, transient)
-    guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
+    let step = sqlite3_step(statement)
+    if step == SQLITE_DONE {
+      // A clean "not there": no point copying the same database again.
+      if seen.count > 200 { seen.removeAll() }
+      seen[key] = before
+    }
+    guard step == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
     let target = String(cString: text)
     guard !target.isEmpty else { return nil }
     return (target as NSString).lastPathComponent
