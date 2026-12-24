@@ -62,6 +62,9 @@ final class ScreenshotChannel: NSObject, FlutterStreamHandler {
       name: "islandia/screenshot/updates", binaryMessenger: controller.engine.binaryMessenger)
     channel.setStreamHandler(self)
 
+    // No screenshot is held at launch: clear what the last run left behind.
+    if AppInstance.isOnly { Self.removeStorageContents() }
+
     let control = FlutterMethodChannel(
       name: "islandia/screenshot/control", binaryMessenger: controller.engine.binaryMessenger)
     control.setMethodCallHandler { [weak self] call, result in

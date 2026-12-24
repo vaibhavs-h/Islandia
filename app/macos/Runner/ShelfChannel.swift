@@ -20,6 +20,14 @@ import FlutterMacOS
 /// decision, thumbnail generation, notifying Dart), matching the
 /// one-file-per-integration shape every other feature here already
 /// follows.
+/// A second copy of Islandia (a debug run beside the installed app) shares the cache folders,
+/// so it must not empty them while the first one is using them.
+enum AppInstance {
+  static var isOnly: Bool {
+    NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count <= 1
+  }
+}
+
 final class ShelfChannel: NSObject, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
 
@@ -110,6 +118,10 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
       binaryMessenger: controller.engine.binaryMessenger
     )
     channel.setStreamHandler(self)
+
+    // Nothing is held at launch, so nothing from the last run should stay on disk. An edited
+    // copy still goes to the Trash.
+    if AppInstance.isOnly { Self.removeStorageContents() }
 
     // A separate MethodChannel for Dart-initiated commands — matching
     // ClockActivityChannel's own split between a state-streaming
@@ -249,6 +261,7 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
 
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       Self.removeStorageContents()
+      ShelfStorage.beginCopy(to: destinationURL)
       do {
         if isSameVolume {
           try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
@@ -263,6 +276,8 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
             DispatchQueue.main.async { self?.emit(copyingDisplayName: name, copiedBytes: copied, totalBytes: total) }
           }
         }
+        // Noted before anything can be dragged out, so a later edit to the copy shows.
+        ShelfStorage.finishCopy(to: destinationURL)
         // Measured on the already-copied destination, not the source — the
         // Shelf's own storage is what actually counts against the user's
         // disk, and measuring post-copy also means a folder whose contents
@@ -293,6 +308,7 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
         // Same silent-failure convention as every other provider here —
         // a failed copy just means the Shelf stays (or goes back to)
         // empty, not a crash.
+        ShelfStorage.abandonCopy(to: destinationURL)
         DispatchQueue.main.async {
           slowNotice.cancel()
           self?.heldItem = nil
@@ -342,11 +358,9 @@ final class ShelfChannel: NSObject, FlutterStreamHandler {
     Self.removeStorageContents()
   }
 
+  /// A copy that was edited in place goes to the Trash instead (see [ShelfStorage]).
   private static func removeStorageContents() {
-    guard let contents = try? FileManager.default.contentsOfDirectory(at: storageDirectory, includingPropertiesForKeys: nil) else { return }
-    for url in contents {
-      try? FileManager.default.removeItem(at: url)
-    }
+    ShelfStorage.removeAll(in: storageDirectory)
   }
 
   /// The item's Finder icon at 64pt (128px), drawn straight into a small bitmap.
