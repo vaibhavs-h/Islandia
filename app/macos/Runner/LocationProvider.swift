@@ -37,6 +37,14 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
   /// resolved.
   private(set) var latestPlaceName: String?
 
+  /// Two decimal places is about a kilometre: close enough for weather and nearby alerts, without
+  /// telling the weather service or the geocoder which building this Mac is in.
+  static func coarse(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+    CLLocationCoordinate2D(
+      latitude: (coordinate.latitude * 100).rounded() / 100,
+      longitude: (coordinate.longitude * 100).rounded() / 100)
+  }
+
   private override init() {
     super.init()
   }
@@ -84,7 +92,10 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    guard let location = locations.last else { return }
+    guard let fix = locations.last else { return }
+    // Rounded once, here: nothing past this point sees the exact position.
+    let rounded = Self.coarse(fix.coordinate)
+    let location = CLLocation(latitude: rounded.latitude, longitude: rounded.longitude)
     latestCoordinate = location.coordinate
     // Notify with the coordinate immediately — Weather/CalamityAlertChannel
     // shouldn't wait on the separate, slower geocoding round-trip just to
