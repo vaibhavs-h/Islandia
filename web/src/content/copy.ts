@@ -4,7 +4,7 @@
  */
 export const DOWNLOAD = { url: "/download", version: "1.0.0", size: "21 MB" };
 
-export const SUPPORT_EMAIL = "support.islandia@google.com";
+export const SUPPORT_EMAIL = "support.islandia@gmail.com";
 
 export const GITHUB_URL = "https://github.com/vaibhavs-h/Islandia";
 

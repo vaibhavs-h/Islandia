@@ -333,13 +333,24 @@ enum BrowserTabs {
   private static let retryAfterFailure: TimeInterval = 10
   private static let notAuthorized = -1743
 
+  private static let bundleIdCharacters = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_")
+
+  /// A bundle id goes into AppleScript source as written, and an app picks its own. Anything but
+  /// the characters a real one uses (a quote above all) could run as script, so it is refused.
+  static func isSafeBundleId(_ bundleId: String) -> Bool {
+    !bundleId.isEmpty && bundleId.unicodeScalars.allSatisfy(bundleIdCharacters.contains)
+  }
+
   /// The last reading, or nil when there isn't one (not allowed, not answered yet, or the
   /// browser is not running), so "no call tab" is never confused with "could not look".
   /// Never waits: a stale or missing reading starts a refresh in the background and the next
   /// poll picks it up. The first refresh is what asks the user to allow Islandia to control
   /// the browser.
   static func titles(bundleId: String) -> [String]? {
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty else { return nil }
+    guard isSafeBundleId(bundleId),
+      !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty
+    else { return nil }
     let now = Date()
     lock.lock()
     defer { lock.unlock() }
@@ -360,7 +371,7 @@ enum BrowserTabs {
   /// the front of the browser, wherever it is (a background tab, another Space). True when one
   /// was found. Chromium browsers and Safari only; anything else, or a refusal, is false.
   static func reveal(bundleId: String, matching text: String?) -> Bool {
-    guard let text, !text.isEmpty,
+    guard let text, !text.isEmpty, isSafeBundleId(bundleId),
       !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty
     else { return false }
     let needle = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
